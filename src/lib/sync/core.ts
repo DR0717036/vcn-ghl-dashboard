@@ -902,11 +902,11 @@ async function syncAppointments(now: string): Promise<PhaseResult> {
   const res: PhaseResult = { phase: "appointments", ok: false, count: 0, warnings: [] };
   const selTags = db.prepare(`SELECT tags FROM contacts WHERE id = ?`);
   const up = db.prepare(`
-    INSERT INTO appointments (id, calendar_id, contact_id, status, assigned_user_id, created_by_user_id, created_by_source,
+    INSERT INTO appointments (id, calendar_id, contact_id, status, title, assigned_user_id, created_by_user_id, created_by_source,
       start_time, end_time, date_added, date_updated, rescheduled_at, deleted, classification_first, first_seen_at, last_seen_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
-      calendar_id = excluded.calendar_id, contact_id = excluded.contact_id, status = excluded.status,
+      calendar_id = excluded.calendar_id, contact_id = excluded.contact_id, status = excluded.status, title = excluded.title,
       assigned_user_id = excluded.assigned_user_id, created_by_user_id = excluded.created_by_user_id,
       created_by_source = excluded.created_by_source, start_time = excluded.start_time, end_time = excluded.end_time,
       date_added = excluded.date_added, date_updated = excluded.date_updated, rescheduled_at = excluded.rescheduled_at,
@@ -936,7 +936,7 @@ async function syncAppointments(now: string): Promise<PhaseResult> {
           for (const ev of events) {
             const tagsRow = ev.contactId ? (selTags.get(ev.contactId) as { tags: string | null } | undefined) : undefined;
             const cls = classify(tagsRow?.tags ? (JSON.parse(tagsRow.tags) as string[]) : undefined);
-            up.run(ev.id, ev.calendarId ?? cal.id, ev.contactId ?? null, ev.appointmentStatus ?? null, ev.assignedUserId ?? null,
+            up.run(ev.id, ev.calendarId ?? cal.id, ev.contactId ?? null, ev.appointmentStatus ?? null, ev.title?.trim() || null, ev.assignedUserId ?? null,
               ev.createdBy?.userId ?? null, ev.createdBy?.source ?? null, isoOrNull(ev.startTime), isoOrNull(ev.endTime),
               isoOrNull(ev.dateAdded), isoOrNull(ev.dateUpdated), isoOrNull(ev.rescheduledAt), ev.deleted ? 1 : 0, cls, now, now);
             res.count += 1;

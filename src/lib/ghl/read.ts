@@ -69,6 +69,8 @@ export interface GhlCalendarEvent {
   calendarId?: string;
   contactId?: string;
   appointmentStatus?: string;
+  /** The appointment title GHL shows on the calendar (verified on the live account 2026-11-30). */
+  title?: string;
   assignedUserId?: string;
   startTime?: string;
   endTime?: string;

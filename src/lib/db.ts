@@ -307,6 +307,7 @@ export function getDb(): DatabaseSync {
       calendar_id           TEXT,
       contact_id            TEXT,
       status                TEXT,
+      title                 TEXT,          -- the appointment title as shown on the GHL calendar (added 2026-11-30)
       assigned_user_id      TEXT,
       created_by_user_id    TEXT,
       created_by_source     TEXT,
@@ -478,6 +479,7 @@ export function getDb(): DatabaseSync {
   // Columns added after the table existed (SQLite has no ADD COLUMN IF NOT EXISTS).
   ensureColumn(db, "contacts", "email", "TEXT");
   ensureColumn(db, "contacts", "phone", "TEXT");
+  ensureColumn(db, "appointments", "title", "TEXT");
   return db;
 }
 

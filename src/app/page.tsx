@@ -21,6 +21,7 @@ import { analyzeMessaging, inboundChannelCard, keywordCard, replyRateCard } from
 import { computeRepCalls } from "@/lib/repCalls";
 import { bookedShowedSeries, computeRates, computeRepAppointments, computeStatusCards } from "@/lib/appointments";
 import { computeComparison, computeLosses, computeOutcome } from "@/lib/appointmentOutcomes";
+import { computeMarkList } from "@/lib/markOutcome";
 import { buildLeads, computeAssignedByUser, computeLeadHeadlines, computeMatrix, computeOutcomes, computeSourceReport, computeStaleLeads } from "@/lib/leads";
 import { computeSubmissions } from "@/lib/submissions";
 import { CORE_SYNC_KIND } from "@/lib/sync/core";
@@ -35,6 +36,7 @@ import SemesterPicker from "./SemesterPicker";
 import RepCallsCard from "./RepCallsCard";
 import { AppointmentRatesCard, AppointmentStatusCard, BookedVsShowedCard, RepAppointmentsCard } from "./AppointmentCards";
 import { AppointmentOutcomeCard, ArmyVsVeteranCard, PostAppointmentLossesCard } from "./AppointmentOutcomeCards";
+import MarkOutcomeCard from "./MarkOutcomeCard";
 import { LeadHeadlineCard, LeadMatrixCard, LeadOutcomesCard, LeadsByUserCard, LeadSourceCard, StaleLeadsCard } from "./LeadsCards";
 import ResponseTimeCard from "./ResponseTimeCard";
 import StaleCard from "./StaleCard";
@@ -88,6 +90,7 @@ export default async function ScorecardPage({ searchParams }: { searchParams: Pr
   const apptCards = computeStatusCards(range);
   const apptRates = computeRates(range);
   const repAppts = computeRepAppointments(range);
+  const apptMark = computeMarkList(now);
   const apptOutcome = computeOutcome(range);
   const apptLosses = computeLosses(range, apptOutcome);
   const apptCompare = computeComparison(range, apptRates, apptOutcome);
@@ -341,6 +344,9 @@ export default async function ScorecardPage({ searchParams }: { searchParams: Pr
           </div>
           <div className="kpi-row cols-1">
             <AppointmentRatesCard r={apptRates} rangeLabel={range.label} />
+          </div>
+          <div className="kpi-row cols-1">
+            <MarkOutcomeCard rows={apptMark} />
           </div>
           <div className="kpi-row cols-1">
             <RepAppointmentsCard r={repAppts} rangeQuery={rangeQuery} rangeLabel={range.label} />

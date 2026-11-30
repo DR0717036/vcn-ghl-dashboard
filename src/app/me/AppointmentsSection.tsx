@@ -1,7 +1,8 @@
 // "My appointments" on the rep dashboard (owner request 2026-11-24, round
 // 5): the admin Appointments band filtered to the rep. Row 1: the two lists
 // with fixed windows (upcoming this week; past appointments from the last 30
-// days still unmarked, oldest first). Row 2: Appointments Booked (own goal,
+// days still unmarked, oldest first; both capped at 8 rows with Show all, the
+// unmarked list split into Needs marking / Probably superseded). Row 2: Appointments Booked (own goal,
 // calls per booking), Booking rate, Show rate (own completed goal), each
 // with the prior-period change. Row 3: Appointment outcomes as a donut with
 // counts; NGT entries and post-appointment losses (the Army vs Veteran and
@@ -18,6 +19,7 @@ import { ProgramSplit } from "../AppointmentCards";
 import { APPT_COLUMNS, DrilldownButton, LOST_COLUMNS, MilestoneDrilldown, NGT_COLUMNS, OUTCOME_COLUMNS, type DrilldownSpec } from "../Drilldown";
 import { GoalPill, GoalText } from "../GoalLine";
 import KpiShell, { Delta } from "../KpiShell";
+import ApptList from "../ApptList";
 import Notes from "../Notes";
 import OutcomesDonut from "./OutcomesDonut";
 
@@ -40,49 +42,6 @@ function PointsDelta({ value, prev, reason, higherIsBetter = true }: { value: nu
       {pts > 0 ? "+" : pts < 0 ? "−" : "±"}
       {Math.abs(pts)} pts vs prior{reason ? "*" : ""}
     </span>
-  );
-}
-
-function ListTable({ rows, past }: { rows: ApptRow[]; past: boolean }) {
-  if (rows.length === 0) return null;
-  return (
-    <div className="scroll kpi-body">
-      <table className="stat-breakdown me-list">
-        <thead>
-          <tr>
-            <th>Contact</th>
-            <th>{past ? "Was scheduled" : "Date / time"}</th>
-            <th>Program</th>
-            <th>Calendar</th>
-            <th>Status</th>
-            {past ? <th className="num">Overdue</th> : null}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r) => (
-            <tr key={r.id}>
-              <td>
-                {r.ghlUrl ? (
-                  <a className="me-link" href={r.ghlUrl} target="_blank" rel="noreferrer" title="Open the contact in GHL">
-                    {r.name}
-                  </a>
-                ) : (
-                  r.name
-                )}
-              </td>
-              <td>
-                {fmtDateTime(r.startTime)}
-                {r.rescheduled ? <span className="plan-label">rescheduled</span> : null}
-              </td>
-              <td>{r.program}</td>
-              <td>{r.calendar}</td>
-              <td>{r.status}</td>
-              {past ? <td className="num">{r.overdueDays < 1 ? `${Math.round(r.overdueDays * 24)}h` : `${n(Math.round(r.overdueDays))} day${Math.round(r.overdueDays) === 1 ? "" : "s"}`}</td> : null}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
   );
 }
 
@@ -246,12 +205,12 @@ export default function AppointmentsSection({ d, rangeQuery, rangeLabel }: { d: 
             </div>
             <div className="kpi-pill">{d.upcoming.length === 0 ? <span className="pill pill-neutral">None scheduled</span> : <span className="pill pill-info">Scheduled</span>}</div>
           </div>
-          <ListTable rows={d.upcoming} past={false} />
+          <ApptList rows={d.upcoming} mode="upcoming" />
         </div>
         <div className="stat kpi reveal me-card" data-kpi="me-appts-mark">
           <div className="kpi-head">
             <div className="label">Mark the outcome</div>
-            <div className="kpi-sub note">Past appointments still Confirmed · last {d.lookbackDays} days, oldest first · set Showed or No-show in GHL</div>
+            <div className="kpi-sub note">Past appointments still open · last {d.lookbackDays} days, oldest first · one row per appointment · set Showed or No-show in GHL</div>
           </div>
           <div className="kpi-value-row">
             <div className="kpi-value">
@@ -259,7 +218,7 @@ export default function AppointmentsSection({ d, rangeQuery, rangeLabel }: { d: 
             </div>
             <div className="kpi-pill">{d.toMark.length === 0 ? <span className="pill pill-ok">All marked</span> : <span className="pill pill-warn">Needs marking</span>}</div>
           </div>
-          <ListTable rows={d.toMark} past />
+          <ApptList rows={d.toMark} mode="past" />
         </div>
       </div>
 

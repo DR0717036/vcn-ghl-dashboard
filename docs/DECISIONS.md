@@ -1582,3 +1582,24 @@ the build brief. Newest at the bottom. Each entry has the date it was decided.
     (jessemargarini@gmail.com) differs from the address on his GHL user
     record (jessemargarini1@gmail.com); the sign-in one is what the owner
     supplied.
+
+96. **Mark the outcome lists: one row per appointment, grouped, capped (owner
+    request 2026-11-30).** The rep card and a new admin card in the
+    Appointments band share one list (src/lib/markOutcome.ts + the client
+    piece src/app/ApptList.tsx). Every row shows the appointment title as GHL
+    shows it (the title is now stored by the appointment sync from the same
+    read-only calendar-events call; rows synced earlier show it after the next
+    sync), the calendar and the date / time, with the hint "Each row is one
+    appointment, not one contact". When the same contact has a later
+    appointment that is already marked (Showed / No-show / Cancelled) the row
+    moves to a "Probably superseded" group at the bottom and notes that later
+    appointment; a later appointment that is itself still open is noted but
+    does not move the row. The rest stay on top as "Needs marking". Both the
+    Mark the outcome and the Upcoming this week cards show 8 rows by default
+    with a "Show all N" button that expands in place ("Show less" collapses).
+    The admin card lists every host (Host column), last 30 days, fixed window;
+    its count is the same rule as the Appointment Rates row "Attendance not
+    yet marked" but one row per appointment. Unmarked = start time passed and
+    status not Showed / No-show / Cancelled / Invalid, which equals the old
+    Confirmed-or-New rule for every appointment in the cache. Nothing is
+    written to GHL; marking happens there.

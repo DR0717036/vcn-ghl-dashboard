@@ -21,31 +21,20 @@
 // GHL; marking Showed / No-show happens in GHL, never here. A rep never sees
 // Opportunity Value. Reads the local cache only.
 
-import { appointmentsConfig, apptDrillRows, bookedIn, calendarNames, callsBeforeBooking, dialsByContact, emptySplit, scheduledIn, splitOf, STATUS_LABEL, TAG_CLASS_LABEL, type Appt, type Split } from "@/lib/appointments";
+import { appointmentsConfig, apptDrillRows, bookedIn, callsBeforeBooking, dialsByContact, emptySplit, scheduledIn, splitOf, type Appt, type Split } from "@/lib/appointments";
 import { buildNgt, computeOutcome, memberRows, ngtRows, stageNames, type CohortMember, type NgtMember } from "@/lib/appointmentOutcomes";
 import { addDays, fmtDay, startOfWeek, type DateRange } from "@/lib/dates";
 import { getDb } from "@/lib/db";
-import { contactUrl } from "@/lib/drilldown";
 import { goalFor, type Goal } from "@/lib/goals";
 import { coverage } from "@/lib/metrics";
 import { computeRepCalls } from "@/lib/repCalls";
 import type { Rep } from "@/lib/reps";
+import { buildApptRows, computeMarkList, MARK_LOOKBACK_DAYS, type ApptListRow } from "@/lib/markOutcome";
 import { repRow, type RepDrillResult } from "./repSafe";
 import { prevRangeOf, repGoalOf } from "./shared";
 
-export interface ApptRow {
-  id: string;
-  contactId: string | null;
-  name: string;
-  ghlUrl: string | null;
-  program: string;
-  calendar: string;
-  status: string;
-  startTime: string;
-  /** Past rows: how long since the start time, in days (fractional). */
-  overdueDays: number;
-  rescheduled: boolean;
-}
+/** One appointment in the Upcoming / Mark the outcome lists (shared with the admin card). */
+export type ApptRow = ApptListRow;
 
 /** A figure with its prior-period value (null when the comparison period predates the history). */
 export interface Fig {
@@ -70,22 +59,10 @@ export interface RepApptSection {
   notes: string[];
 }
 
-const LOOKBACK_DAYS = 30;
-/** Calendar statuses that mean "the outcome was never recorded". */
-const UNMARKED = new Set(["confirmed", "new"]);
+const LOOKBACK_DAYS = MARK_LOOKBACK_DAYS;
 const CLOSED = new Set(["showed", "noshow", "cancelled", "invalid"]);
 const iso = (d: Date) => d.toISOString();
 const n = (v: number) => v.toLocaleString("en-US");
-
-function contactNames(ids: (string | null)[]): Map<string, string | null> {
-  const list = [...new Set(ids.filter((x): x is string => Boolean(x)))];
-  const out = new Map<string, string | null>();
-  for (let i = 0; i < list.length; i += 500) {
-    const chunk = list.slice(i, i + 500);
-    for (const c of getDb().prepare(`SELECT id, name FROM contacts WHERE id IN (${chunk.map(() => "?").join(",")})`).all(...chunk) as unknown as { id: string; name: string | null }[]) out.set(c.id, c.name);
-  }
-  return out;
-}
 
 function splitWhere<T extends { cls: Split extends infer _ ? "army" | "veteran" | "both" | "untagged" : never }>(items: T[], f: (x: T) => boolean): Split {
   const s = emptySplit();
@@ -129,22 +106,10 @@ export function computeRepAppointmentSection(rep: Rep, range: DateRange, now: Da
 
   // ---- the two fixed-window lists ----
   const weekEnd = addDays(startOfWeek(now), 7);
-  const calendars = calendarNames();
   const upcomingAppts = mine(scheduledIn(iso(now), iso(weekEnd))).filter((a) => a.status !== "cancelled" && a.status !== "invalid");
-  const pastAppts = mine(scheduledIn(iso(addDays(now, -LOOKBACK_DAYS)), iso(now))).filter((a) => UNMARKED.has(a.status));
-  const names = contactNames([...upcomingAppts, ...pastAppts].map((a) => a.contactId));
-  const row = (a: Appt): ApptRow => ({
-    id: a.id,
-    contactId: a.contactId,
-    name: (a.contactId ? names.get(a.contactId) : null) ?? "(no name)",
-    ghlUrl: a.contactId ? contactUrl(a.contactId) : null,
-    program: TAG_CLASS_LABEL[a.cls],
-    calendar: a.calendarId ? (calendars.get(a.calendarId) ?? a.calendarId) : "—",
-    status: STATUS_LABEL[a.status] + (a.status === "other" && a.rawStatus ? ` (${a.rawStatus})` : ""),
-    startTime: a.startTime ?? "",
-    overdueDays: a.startTime ? Math.max(0, (now.getTime() - Date.parse(a.startTime)) / 86_400_000) : 0,
-    rescheduled: Boolean(a.rescheduledAt),
-  });
+  // Shared with the admin card: one row per appointment, the GHL title, the calendar, the host, and the later appointment of the same contact (src/lib/markOutcome.ts).
+  const upcomingRows = buildApptRows(upcomingAppts, now, null);
+  const toMark = computeMarkList(now, rep.userId);
 
   // ---- booked, calls per booking, booking rate ----
   const booked = mine(bookedIn(start, end));
@@ -200,8 +165,8 @@ export function computeRepAppointmentSection(rep: Rep, range: DateRange, now: Da
 
   return {
     rangeLabel: range.label,
-    upcoming: upcomingAppts.map(row).sort((a, z) => (a.startTime < z.startTime ? -1 : 1)),
-    toMark: pastAppts.map(row).sort((a, z) => (a.startTime < z.startTime ? -1 : 1)),
+    upcoming: upcomingRows,
+    toMark,
     weekLabel: "through Sunday",
     lookbackDays: LOOKBACK_DAYS,
     booked: {
@@ -241,7 +206,7 @@ export function computeRepAppointmentSection(rep: Rep, range: DateRange, now: Da
       "Every figure here is your row of the admin Appointments section: the same appointment rows, the same rules, the same previous period, for the date range in the bar at the top; the two lists have fixed windows instead.",
       "Host — the appointment's assigned user; an appointment counts as yours when you host it.",
       "Upcoming — appointments you host that start between now and the end of this week (Sunday night, New York), not cancelled.",
-      `Mark the outcome — appointments you hosted in the last ${LOOKBACK_DAYS} days whose start time has passed but whose calendar status is still Confirmed (or New): record Showed or No-show in GHL so your show rate and the team's are right. Showed is the only status that counts as completed. Links open the contact in GHL; nothing here changes GHL.`,
+      `Mark the outcome — appointments you hosted in the last ${LOOKBACK_DAYS} days whose start time has passed but whose calendar status is still open (Confirmed or New): one row per appointment, oldest first, with the title and calendar GHL shows. Record Showed or No-show in GHL so your show rate and the team rate are right. Rows under Probably superseded have a later appointment for the same contact that is already marked, so the old slot was most likely replaced when the contact rebooked; it still needs closing. Showed is the only status that counts as completed. Links open the contact in GHL; nothing here changes GHL.`,
       "Appointments Booked — bookings created in the range with you as host (the Appointments Booked card's rule), against your own booking goal; deleted appointments never count.",
       `Calls per booking — your outbound dials to the booked contact in the ${cfg.callsBeforeBookingDays} days before the booking was created, averaged over your bookings.`,
       "Booking rate — bookings created in the range with you as host ÷ your outbound human dials in the range (one per call ID, as the Dials figure in My activity).",

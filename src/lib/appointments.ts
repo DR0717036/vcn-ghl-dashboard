@@ -77,6 +77,8 @@ export interface Appt {
   contactId: string | null;
   status: ApptStatus;
   rawStatus: string | null;
+  /** The title GHL shows on the calendar (e.g. "pre qual", "IAU APP"); null for appointments synced before 2026-11-30 until the next sync refreshes them. */
+  title: string | null;
   /** The appointment's assigned user: the host who takes the appointment. */
   hostId: string | null;
   /** The user who created the booking, when GHL identifies one (booking-widget bookings have none). */
@@ -129,6 +131,7 @@ interface ApptRowDb {
   calendar_id: string | null;
   contact_id: string | null;
   status: string | null;
+  title: string | null;
   assigned_user_id: string | null;
   created_by_user_id: string | null;
   created_by_source: string | null;
@@ -142,7 +145,7 @@ interface ApptRowDb {
 function loadAppts(where: string, params: (string | number)[]): Appt[] {
   const rows = getDb()
     .prepare(
-      `SELECT a.id, a.calendar_id, a.contact_id, a.status, a.assigned_user_id, a.created_by_user_id, a.created_by_source,
+      `SELECT a.id, a.calendar_id, a.contact_id, a.status, a.title, a.assigned_user_id, a.created_by_user_id, a.created_by_source,
               a.start_time, a.date_added, a.date_updated, a.rescheduled_at, c.tags
          FROM appointments a LEFT JOIN contacts c ON c.id = a.contact_id
         WHERE a.deleted = 0 AND ${where}`,
@@ -154,6 +157,7 @@ function loadAppts(where: string, params: (string | number)[]): Appt[] {
     contactId: r.contact_id,
     status: normStatus(r.status),
     rawStatus: r.status,
+    title: r.title?.trim() || null,
     hostId: r.assigned_user_id || null,
     creatorId: r.created_by_user_id || null,
     creatorSource: r.created_by_source,

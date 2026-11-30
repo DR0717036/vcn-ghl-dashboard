@@ -6335,3 +6335,46 @@ tr:hover .lb-viewas,
   white-space: normal;
   overflow-wrap: anywhere;
 }
+
+/* appointment lists (rep and admin Appointments cards, 2026-11-30): title + calendar per row, group rows, Show all bar */
+.appt-list .appt-title {
+  color: var(--text-primary);
+}
+
+.appt-list .appt-cal,
+.appt-list .appt-later {
+  font-size: var(--text-small);
+  margin-top: 2px;
+}
+
+.appt-list tr.appt-group td {
+  padding-top: 12px;
+  padding-bottom: 4px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: var(--tracking-label);
+  color: var(--text-secondary);
+  border-bottom: 1px solid rgba(127, 127, 127, 0.25);
+}
+
+.appt-list tr.appt-group td .plan-label {
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.appt-list tr.appt-superseded td {
+  color: var(--text-secondary);
+}
+
+.appt-hint {
+  margin: var(--s-3) 0 0;
+}
+
+.appt-list-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--s-3);
+  margin-top: var(--s-3);
+  flex-wrap: wrap;
+}
