@@ -24,6 +24,8 @@ export interface TrackerConfig {
   tabs: Record<string, string>;
   /** Tabs that are not a current rep's log; never compared, never flagged. */
   ignoredTabs: string[];
+  /** Sheet Pipeline Stage values that mean the row is not a submission (compared ignoring case). */
+  notLoggedStages: string[];
   dateToleranceDays: number;
   alerts: TrackerAlertsConfig;
 }
@@ -49,6 +51,7 @@ export function trackerConfig(): TrackerConfig {
     publishedUrl: str(raw.publishedUrl, ""),
     tabs,
     ignoredTabs: (Array.isArray(raw.ignoredTabs) ? raw.ignoredTabs : []).filter((x): x is string => typeof x === "string").map((x) => x.trim()),
+    notLoggedStages: (Array.isArray(raw.notLoggedStages) ? raw.notLoggedStages : []).filter((x): x is string => typeof x === "string" && x.trim() !== "").map((x) => x.trim().toLowerCase()),
     dateToleranceDays: int(raw.dateToleranceDays, 0, 31, 3),
     alerts: {
       enabled: al.enabled === true,

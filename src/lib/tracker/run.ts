@@ -76,8 +76,10 @@ export async function runTrackerCheck(triggeredBy = "scheduler", now: Date = new
         continue;
       }
       try {
-        const p = parseTab(name, await fetchTabCsv(cfg.publishedUrl, tab.gid));
-        parsed.push({ name, userId, tab, rows: p.rows, unreadable: p.unreadableDates, error: p.headerFound ? undefined : `The "${name}" tab has no "Slot #" header row, so no submissions could be read.` });
+        const p = parseTab(name, await withRetry(() => fetchTabCsv(cfg.publishedUrl, tab.gid)));
+        // Rows whose sheet stage says the lead never submitted (No Submission, Lost) are not logged submissions (owner decision 2026-11-30).
+        const rows = p.rows.filter((row) => !cfg.notLoggedStages.includes(row.stage.trim().toLowerCase()));
+        parsed.push({ name, userId, tab, rows, unreadable: rows.filter((row) => row.day === null).length, error: p.headerFound ? undefined : `The "${name}" tab has no "Slot #" header row, so no submissions could be read.` });
       } catch (e) {
         parsed.push({ name, userId, tab, rows: [], unreadable: 0, error: `Could not read the "${name}" tab: ${(e as Error).message}` });
       }
@@ -87,13 +89,13 @@ export async function runTrackerCheck(triggeredBy = "scheduler", now: Date = new
     const reps: RepCompare[] = parsed.map((p) => {
       const rep = salesReps.find((r) => r.userId === p.userId);
       const repName = rep?.name ?? p.name;
-      const r = compareRep({ userId: p.userId, name: repName }, p.name, p.tab?.gid ?? null, p.rows, p.unreadable, ctx);
-      if (p.error) r.error = p.error;
-      return r;
+      // A tab that could not be read sits this check out: comparing an empty tab would turn every counted submission into "not logged".
+      if (p.error) return { userId: p.userId, repName, tab: p.name, gid: p.tab?.gid ?? null, error: p.error, sheetRows: 0, dashboardRows: 0, matched: [], mismatches: [], months: {}, unreadableDates: 0 };
+      return compareRep({ userId: p.userId, name: repName }, p.name, p.tab?.gid ?? null, p.rows, p.unreadable, ctx);
     });
     const totals = reps.reduce((t, r) => ({ matched: t.matched + r.matched.length, sheetOnly: t.sheetOnly + r.mismatches.filter((m) => m.side === "sheet_only").length, dashboardOnly: t.dashboardOnly + r.mismatches.filter((m) => m.side === "dashboard_only").length }), { matched: 0, sheetOnly: 0, dashboardOnly: 0 });
     report = { ...report, monthKeys: ctx.monthKeys, tabs, unmappedTabs, missingTabs, reps, totals, allMatch: totals.sheetOnly === 0 && totals.dashboardOnly === 0 && reps.every((r) => !r.error) && unmappedTabs.length === 0 && missingTabs.length === 0 };
-    rememberMismatches(reps.flatMap((r) => r.mismatches), startedAt);
+    rememberMismatches(reps.flatMap((r) => r.mismatches), startedAt, new Set(reps.filter((r) => !r.error).map((r) => r.userId)));
   } catch (e) {
     report.error = (e as Error).message;
   } finally {
@@ -111,8 +113,22 @@ export async function runTrackerCheck(triggeredBy = "scheduler", now: Date = new
   return report;
 }
 
-/** Upsert the current mismatches; resolve the ones no longer found; a resolved one that returns is alerted again. */
-function rememberMismatches(rows: MismatchRow[], at: string): void {
+/** One retry for a transient Google error (timeout, 5xx) before a tab is given up for this check. */
+async function withRetry<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (first) {
+    await new Promise((r) => setTimeout(r, 3000));
+    try {
+      return await fn();
+    } catch {
+      throw first;
+    }
+  }
+}
+
+/** Upsert the current mismatches; resolve the ones no longer found for the reps that were compared; a resolved one that returns is alerted again. */
+function rememberMismatches(rows: MismatchRow[], at: string, comparedUsers: Set<string>): void {
   const db = getDb();
   const up = db.prepare(`
     INSERT INTO tracker_mismatches (key, user_id, side, first_seen_at, last_seen_at, resolved_at, alerted_at, detail) VALUES (?, ?, ?, ?, ?, NULL, NULL, ?)
@@ -123,9 +139,9 @@ function rememberMismatches(rows: MismatchRow[], at: string): void {
   db.exec("BEGIN");
   try {
     for (const r of rows) up.run(r.key, r.userId, r.side, at, at, JSON.stringify(r));
-    const open = db.prepare(`SELECT key FROM tracker_mismatches WHERE resolved_at IS NULL`).all() as { key: string }[];
+    const open = db.prepare(`SELECT key, user_id FROM tracker_mismatches WHERE resolved_at IS NULL`).all() as { key: string; user_id: string }[];
     const resolve = db.prepare(`UPDATE tracker_mismatches SET resolved_at = ? WHERE key = ?`);
-    for (const o of open) if (!keys.has(o.key)) resolve.run(at, o.key);
+    for (const o of open) if (!keys.has(o.key) && comparedUsers.has(o.user_id)) resolve.run(at, o.key);
     db.exec("COMMIT");
   } catch (e) {
     db.exec("ROLLBACK");

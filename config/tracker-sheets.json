@@ -10,6 +10,7 @@
     "Jorge A": "R8AguELhlH1L0Pfw8nEk"
   },
   "ignoredTabs": ["Jesse", "Sebastian", "Bryan Herrera", "Legacy (Other Reps)", "Sync Log", "Lists"],
+  "notLoggedStages": ["No Submission", "Lost"],
   "dateToleranceDays": 3,
   "alerts": {
     "enabled": true,

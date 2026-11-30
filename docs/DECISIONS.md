@@ -1554,3 +1554,6 @@ the build brief. Newest at the bottom. Each entry has the date it was decided.
     window; production only unless TRACKER_SCHEDULER=1. The sheet is
     reference only: it never changes a dashboard number, and nothing is ever
     written to the sheet or to GHL.
+    Same day: sheet rows whose Pipeline Stage is "No Submission" or "Lost"
+    are not logged submissions (notLoggedStages in the config), so they are
+    neither compared nor flagged.
