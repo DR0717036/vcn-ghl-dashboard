@@ -107,3 +107,47 @@ review recipients, sender, payer line, months of history) live in
 automatically when the server starts, and invoice PDFs are stored in the
 same cache file. Invoice emails use the same Gmail variables as the weekly
 report; nothing new in the environment.
+
+## Custom domain: mydashboard.veterancareers.net (2026-11-30)
+
+The app works on any host name it is served from (Auth.js runs with
+`trustHost`), so the host's own `*.railway.app` address keeps working next to
+the custom domain. Links inside the emails (weekly report, midweek check-in,
+tracker alert) and the Google sign-in callback are built from `AUTH_URL`, so
+that one variable decides which address the emails point to.
+
+1. In Railway: the service → Settings → Networking → Custom Domain → add
+   `mydashboard.veterancareers.net`. Railway shows the exact CNAME target to use
+   (normally the service's own address, `vcn-ghl-dashboard-production.up.railway.app`).
+2. At the DNS provider for `veterancareers.net`, add one record:
+
+   | Type | Host / name | Value / target | TTL |
+   |---|---|---|---|
+   | CNAME | `mydashboard` | the target Railway shows (`vcn-ghl-dashboard-production.up.railway.app`) | default |
+
+   Railway issues the TLS certificate itself once the record resolves (a few
+   minutes to an hour). The domain shows a green check in Railway when ready.
+3. In Google Cloud Console → APIs & Services → Credentials → the OAuth client
+   "VCN Sales Dashboard", add and save:
+   - Authorized JavaScript origin: `https://mydashboard.veterancareers.net`
+   - Authorized redirect URI: `https://mydashboard.veterancareers.net/api/auth/callback/google`
+
+   Keep the existing Railway entries so the old address still signs in.
+4. Only after step 2 serves the login page over https: set `AUTH_URL` on
+   Railway to `https://mydashboard.veterancareers.net` (no trailing slash).
+   From then on email links use the new address, and a sign-in started on the
+   railway.app address completes on the custom domain (the session cookie
+   belongs to the host it was issued on, so each address has its own sign-in).
+   Until step 4, everything keeps using the railway.app address.
+
+## Payroll / invoicing switch: INVOICES_ENABLED (2026-11-30)
+
+The reps' invoicing feature stays hidden until the owner turns it on. With
+`INVOICES_ENABLED` unset (or anything other than `true`): no Invoices item in
+the navigation, no My invoices section on `/me`, the admin Invoices page and
+every invoice, attendance-override and payroll route answer 404, and the
+scheduled payroll emails do not run. Attendance needs no switch: it is worked
+out from the synced calls plus the admin overrides, so the history is complete
+whenever the flag goes on. Leave it unset on the host until the rollout;
+set `INVOICES_ENABLED=true` in the local `.env` for development. Turning it on
+later is one variable change on Railway (the service restarts by itself).

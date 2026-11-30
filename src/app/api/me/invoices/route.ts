@@ -6,12 +6,14 @@
 
 import { NextResponse } from "next/server";
 import { isDenied, requireApiUser } from "@/lib/guard";
+import { invoicesDisabled, invoicesEnabled } from "@/lib/features";
 import { sendInvoice } from "@/lib/payroll/invoices";
 import { salesReps } from "@/lib/reps";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(req: Request): Promise<NextResponse> {
+  if (!invoicesEnabled()) return invoicesDisabled();
   const user = await requireApiUser();
   if (isDenied(user)) return user;
   if (user.role !== "rep") return NextResponse.json({ ok: false, error: "Only the rep can send their own invoice." }, { status: 403 });

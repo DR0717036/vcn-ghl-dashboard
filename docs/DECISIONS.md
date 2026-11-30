@@ -1557,3 +1557,28 @@ the build brief. Newest at the bottom. Each entry has the date it was decided.
     Same day: sheet rows whose Pipeline Stage is "No Submission" or "Lost"
     are not logged submissions (notLoggedStages in the config), so they are
     neither compared nor flagged.
+
+95. **Rep rollout preparation (owner request 2026-11-30).** (1) Payroll /
+    invoicing sits behind the environment flag INVOICES_ENABLED
+    (src/lib/features.ts, default off): when it is not "true" the Invoices
+    nav items, the My invoices section on /me and the admin Invoices page are
+    hidden (404 for the pages), every invoice, attendance-override and
+    payroll API route answers 404, and the monthly payroll summary scheduler
+    is skipped. Attendance keeps building from the synced calls and the
+    overrides, so the history is complete when the flag goes on. The flag is
+    set to true only in the local .env; the owner leaves it unset on Railway
+    until the rollout. tests/rep-views.test.mjs reads the same flag and, when
+    off, asserts the 404s and that /me never mentions invoices. (2) Custom
+    domain mydashboard.veterancareers.net: Auth.js already trusts the request
+    host, so both the railway.app address and the custom domain serve the
+    app; the hard-coded railway.app dashboardUrl in config/weekly-report.json
+    is gone, so every email link (weekly report, midweek check-in, tracker
+    alert) and the Google sign-in callback follow AUTH_URL. docs/DEPLOY.md
+    lists the CNAME record, the Google OAuth origin and redirect URI, and the
+    order of steps (AUTH_URL changes last, once the domain serves https).
+    (3) The seven reps' Google sign-in addresses are filled in
+    config/sales-reps.json (signInEmail); a signed-in rep lands on /me with
+    no invoices anywhere while the flag is off. Johnny's sign-in address
+    (jessemargarini@gmail.com) differs from the address on his GHL user
+    record (jessemargarini1@gmail.com); the sign-in one is what the owner
+    supplied.

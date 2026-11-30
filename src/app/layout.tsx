@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import "@/styles/tokens.css";
 import "@/styles/base.css";
 import { currentUser } from "@/auth";
+import { invoicesEnabled } from "@/lib/features";
 import UserMenu from "./UserMenu";
 
 // Self-hosted by Next.js at build time: no request to Google Fonts at runtime.
@@ -41,12 +42,12 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
                   <>
                     <a href="/">Scorecard</a>
                     <a href="/mapping">Mapping</a>
-                    <a href="/invoices">Invoices</a>
+                    {invoicesEnabled() ? <a href="/invoices">Invoices</a> : null}
                   </>
                 ) : (
                   <>
                     <a href="/me">My dashboard</a>
-                    <a href="/invoices">My invoices</a>
+                    {invoicesEnabled() ? <a href="/invoices">My invoices</a> : null}
                   </>
                 )}
               </nav>

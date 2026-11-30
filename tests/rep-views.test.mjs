@@ -49,6 +49,14 @@ const users = readJson("config/users.json");
 const adminEmail = (users.admins ?? users.allowedEmails ?? [])[0];
 assert.ok(adminEmail, "config/users.json lists no admin");
 const allReps = readJson("config/sales-reps.json").reps;
+// INVOICES_ENABLED in .env (the dev server reads the same file): off = the invoice pages must answer 404 and /me must not mention them.
+const INVOICES_ON = (() => {
+  try {
+    return envVar("INVOICES_ENABLED").toLowerCase() === "true";
+  } catch {
+    return false;
+  }
+})();
 const signInReps = allReps.filter((r) => r.signInEmail && (!r.startDate || today >= r.startDate) && (!r.endDate || today <= r.endDate));
 const mapping = readJson("config/ghl-mapping.json");
 const milestoneKeys = [...(mapping.kpiMilestones ?? []), ...(mapping.milestones ?? [])].map((m) => m.key);
@@ -146,6 +154,12 @@ for (const rep of allReps) {
     });
     test("/invoices and this month's invoice", async () => {
       const list = await get(`/invoices?${as}`, admin);
+      if (!INVOICES_ON) {
+        assert.equal(list.status, 404, "INVOICES_ENABLED is off but /invoices answered " + list.status);
+        assert.equal((await get(`/invoices/commission/${monthKey}?${as}`, admin)).status, 404, "INVOICES_ENABLED is off but a commission invoice page answered");
+        assert.equal((await get(`/api/me/invoices/preview?type=commission&key=${monthKey}&${as}`, admin)).status, 404, "INVOICES_ENABLED is off but the preview route answered");
+        return;
+      }
       assert.equal(list.status, 200);
       assertCleanText(list.text, "/invoices");
       const month = await get(`/invoices/commission/${monthKey}?${as}`, admin);
@@ -177,9 +191,14 @@ for (const rep of signInReps) {
       const r = await get("/me?range=this_month", cookie);
       assert.equal(r.status, 200, `/me answered ${r.status}`);
       assertCleanText(r.text, "/me");
+      if (!INVOICES_ON) assert.ok(!/My invoices|href="\/invoices/.test(r.text), "INVOICES_ENABLED is off but /me mentions invoices");
     });
     test("/invoices", async () => {
       const r = await get("/invoices", cookie);
+      if (!INVOICES_ON) {
+        assert.equal(r.status, 404, "INVOICES_ENABLED is off but /invoices answered " + r.status + " for a rep");
+        return;
+      }
       assert.equal(r.status, 200);
       assertCleanText(r.text, "/invoices");
       const month = await get(`/invoices/commission/${monthKey}`, cookie);

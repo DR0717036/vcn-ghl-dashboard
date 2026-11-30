@@ -7,10 +7,11 @@
 
 import { fmtDateTime } from "@/lib/dates";
 import { requirePageUser } from "@/lib/guard";
+import { invoicesEnabled } from "@/lib/features";
 import { invoiceDraft } from "@/lib/payroll/invoices";
 import { STATUS_LABEL, TYPE_LABEL } from "@/lib/payroll/store";
 import { salesReps } from "@/lib/reps";
-import { redirect } from "next/navigation";
+import { redirect, notFound } from "next/navigation";
 import Notes from "../../../Notes";
 import AttendanceCard from "../../../me/AttendanceCard";
 import InvoiceActionButton from "../../InvoiceActionButton";
@@ -24,6 +25,8 @@ const usd = (v: number) => v.toLocaleString("en-US", { style: "currency", curren
 const EVENT_LABEL: Record<string, string> = { submitted: "Sent", approval: "Approved by", approved: "Approved (all approvers)", paid: "Marked paid", email: "Email sent", email_failed: "Email not sent", migrated: "Copied from the old flow" };
 
 export default async function PayrollInvoicePage({ params, searchParams }: { params: Promise<{ type: string; key: string }>; searchParams: Promise<Search> }) {
+  // Payroll / invoicing is behind INVOICES_ENABLED until the owner turns it on for the reps.
+  if (!invoicesEnabled()) notFound();
   const { type, key } = await params;
   const sp = await searchParams;
   const asParam = first(sp.as);

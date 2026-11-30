@@ -4,12 +4,14 @@
 
 import { NextResponse } from "next/server";
 import { isDenied, requireAdminApi } from "@/lib/guard";
+import { invoicesDisabled, invoicesEnabled } from "@/lib/features";
 import { adminInvoiceRows, invoiceLinesCsv, invoicesCsv, type AdminFilters } from "@/lib/payroll/admin";
 import { payrollInvoiceById, type InvoiceType, type PayrollStatus } from "@/lib/payroll/store";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request): Promise<NextResponse> {
+  if (!invoicesEnabled()) return invoicesDisabled();
   const user = await requireAdminApi();
   if (isDenied(user)) return user;
   const sp = new URL(req.url).searchParams;

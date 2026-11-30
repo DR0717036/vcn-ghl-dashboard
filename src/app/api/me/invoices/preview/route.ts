@@ -7,6 +7,7 @@
 import { NextResponse } from "next/server";
 import { fmtDateTime } from "@/lib/dates";
 import { isDenied, requireApiUser } from "@/lib/guard";
+import { invoicesDisabled, invoicesEnabled } from "@/lib/features";
 import { repForApi } from "@/lib/me/context";
 import { payrollConfig } from "@/lib/payroll/config";
 import { invoiceDraft } from "@/lib/payroll/invoices";
@@ -16,6 +17,7 @@ import { payrollInvoicePdf, TYPE_LABEL } from "@/lib/payroll/store";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request): Promise<NextResponse> {
+  if (!invoicesEnabled()) return invoicesDisabled();
   const user = await requireApiUser();
   if (isDenied(user)) return user;
   const sp = new URL(req.url).searchParams;

@@ -3,11 +3,13 @@
 
 import { NextResponse } from "next/server";
 import { isDenied, requireApiUser } from "@/lib/guard";
+import { invoicesDisabled, invoicesEnabled } from "@/lib/features";
 import { payrollInvoiceById, payrollInvoicePdf } from "@/lib/payroll/store";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request): Promise<NextResponse> {
+  if (!invoicesEnabled()) return invoicesDisabled();
   const user = await requireApiUser();
   if (isDenied(user)) return user;
   const id = Number(new URL(req.url).searchParams.get("id"));

@@ -6,11 +6,13 @@
 
 import { NextResponse } from "next/server";
 import { isDenied, requireAdminApi } from "@/lib/guard";
+import { invoicesDisabled, invoicesEnabled } from "@/lib/features";
 import { approvePayrollInvoice, markPayrollPaid } from "@/lib/payroll/admin";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(req: Request): Promise<NextResponse> {
+  if (!invoicesEnabled()) return invoicesDisabled();
   const user = await requireAdminApi();
   if (isDenied(user)) return user;
   try {

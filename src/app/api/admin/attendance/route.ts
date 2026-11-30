@@ -8,6 +8,7 @@
 
 import { NextResponse } from "next/server";
 import { isDenied, requireAdminApi } from "@/lib/guard";
+import { invoicesDisabled, invoicesEnabled } from "@/lib/features";
 import { clearOverride, OVERRIDE_KINDS, setOverride, type OverrideKind } from "@/lib/payroll/attendance";
 import { periodContaining } from "@/lib/payroll/periods";
 import { payrollInvoiceFor } from "@/lib/payroll/store";
@@ -17,6 +18,7 @@ import { parseNyDay } from "@/lib/dates";
 export const dynamic = "force-dynamic";
 
 export async function POST(req: Request): Promise<NextResponse> {
+  if (!invoicesEnabled()) return invoicesDisabled();
   const user = await requireAdminApi();
   if (isDenied(user)) return user;
   try {

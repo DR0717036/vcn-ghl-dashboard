@@ -214,7 +214,7 @@ function priceEvents(idx: PriceIndex, keys: string[]): { amount: number; label: 
 /** Why a card shows commission or the count alone, from the plan. */
 function commissionNoteFor(plan: Plan | null, kind: PriceKind, pays: boolean, what: string): string {
   if (!plan) return "Est. commission — unavailable: your commission plan is not in config/commission.json.";
-  if (pays) return `Est. commission — what these ${what} earn under your plan (${planText(plan)}), priced month by month through the end of the range, exactly as your invoice lines are; an estimate from dashboard counts, never cash.`;
+  if (pays) return `Est. commission — what these ${what} earn under your plan (${planText(plan)}), priced month by month through the end of the range, exactly as the admin commission table does; an estimate from dashboard counts, never cash.`;
   if (kind === "won") return `Commission — none attaches to wons under your plan (${planText(plan)}), so this card shows the count alone.`;
   return `Commission — none attaches to this stage under your plan (${planText(plan)}), so this card shows the count alone.`;
 }
@@ -457,7 +457,7 @@ export function computeMySubmissions(rep: Rep, range: DateRange, semester: Semes
       `Semester — the three Veteran cards show ${semester.label}; pick another with the dropdown. Combined submissions and the goal count every semester.`,
       "Enrolled / Won — opportunity status = won (the first won transition per opportunity id), credited to the owner at the won event; the Veteran card counts wons in the selected semester's Enrolled Won stage.",
       plan
-        ? `Est. commission — the second figure on a card is what its events earn under your plan (${planText(plan)}): a per-submission plan pays on CA 101 and IAU App Submitted, a per-won plan on Enrolled / Won; a card whose event does not pay shows the count alone. Each event is priced in its own calendar month through the end of the range, exactly as your invoice lines (and the admin commission table) price it, so the card, its chart's right axis, and its drilldown total all agree. Estimates from dashboard counts; the official commission calculation is done outside this dashboard.`
+        ? `Est. commission — the second figure on a card is what its events earn under your plan (${planText(plan)}): a per-submission plan pays on CA 101 and IAU App Submitted, a per-won plan on Enrolled / Won; a card whose event does not pay shows the count alone. Each event is priced in its own calendar month through the end of the range, exactly as the admin commission table prices it, so the card, its chart's right axis, and its drilldown total all agree. Estimates from dashboard counts; the official commission calculation is done outside this dashboard.`
         : "Est. commission — unavailable: your commission plan is not in config/commission.json, so the cards show counts alone.",
       "Drilldowns — click a card for the contacts behind the whole range, a chart point for that hour, day, or week; every row links to the contact in GHL and carries the commission the event earns under your plan (a dash when it earns none). Rows are read from the cache; email and phone are read from GHL for the listed contacts only.",
     ],

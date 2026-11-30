@@ -44,6 +44,7 @@ import PipelineCard from "./PipelineCard";
 import RepHeader from "./RepHeader";
 import SubmissionsSection from "./SubmissionsSection";
 import { ME_SECTIONS } from "./sections";
+import { invoicesEnabled } from "@/lib/features";
 
 export const dynamic = "force-dynamic";
 
@@ -80,9 +81,11 @@ export default async function MePage({ searchParams }: { searchParams: Promise<S
   const appts = computeRepAppointmentSection(view.rep, range, now);
   const pipeline = computeRepPipeline(view.rep);
   const needsCall = computeNeedsCall(view.rep, now);
-  const attendance = attendanceForNow(view.rep, now);
-  const invoices = repInvoices(view.rep, now);
-  const sections = ME_SECTIONS;
+  // Payroll / invoicing is behind INVOICES_ENABLED until the owner turns it on for the reps (src/lib/features.ts).
+  const showInvoices = invoicesEnabled();
+  const attendance = showInvoices ? attendanceForNow(view.rep, now) : null;
+  const invoices = showInvoices ? repInvoices(view.rep, now) : null;
+  const sections = showInvoices ? ME_SECTIONS : ME_SECTIONS.filter((s) => s.id !== "me-invoices");
   const sec = (id: string) => sections.find((s) => s.id === id)!;
   const semesterOptions = semesters().map((s) => ({ key: s.key, label: s.label, isDefault: Boolean(s.default) }));
   const semesterHint = "Switches the three Veteran cards of My submissions and the IAU App tiles of the leaderboard to the chosen semester; combined submissions always count every semester.";
@@ -171,15 +174,17 @@ export default async function MePage({ searchParams }: { searchParams: Promise<S
         </div>
       </section>
 
-      <section className="band band-light" id={sec("me-invoices").id}>
-        <div className="band-inner">
-          <BandHeading s={sec("me-invoices")} />
-          <div className="kpi-row cols-1">
-            <AttendanceCard a={attendance} />
+      {showInvoices && attendance && invoices ? (
+        <section className="band band-light" id={sec("me-invoices").id}>
+          <div className="band-inner">
+            <BandHeading s={sec("me-invoices")} />
+            <div className="kpi-row cols-1">
+              <AttendanceCard a={attendance} />
+            </div>
+            <InvoicesSection inv={invoices} asQuery={view.viewingAs ? `?as=${encodeURIComponent(view.userId)}` : ""} canSend={!view.viewingAs} name={view.name} />
           </div>
-          <InvoicesSection inv={invoices} asQuery={view.viewingAs ? `?as=${encodeURIComponent(view.userId)}` : ""} canSend={!view.viewingAs} name={view.name} />
-        </div>
-      </section>
+        </section>
+      ) : null}
 
     </>
   );

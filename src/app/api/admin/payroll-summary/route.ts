@@ -4,6 +4,7 @@
 
 import { NextResponse } from "next/server";
 import { isDenied, requireAdminApi } from "@/lib/guard";
+import { invoicesDisabled, invoicesEnabled } from "@/lib/features";
 import { monthlySummary, monthlySummaryHtml, nextSummaryAt, sendMonthlySummary } from "@/lib/payroll/admin";
 import { payrollConfig } from "@/lib/payroll/config";
 import { adminEmails } from "@/lib/users";
@@ -11,6 +12,7 @@ import { adminEmails } from "@/lib/users";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request): Promise<NextResponse> {
+  if (!invoicesEnabled()) return invoicesDisabled();
   const user = await requireAdminApi();
   if (isDenied(user)) return user;
   const sp = new URL(req.url).searchParams;
@@ -21,6 +23,7 @@ export async function GET(req: Request): Promise<NextResponse> {
 }
 
 export async function POST(req: Request): Promise<NextResponse> {
+  if (!invoicesEnabled()) return invoicesDisabled();
   const user = await requireAdminApi();
   if (isDenied(user)) return user;
   try {

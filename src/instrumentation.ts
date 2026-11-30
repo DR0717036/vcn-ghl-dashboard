@@ -45,8 +45,10 @@ export async function register(): Promise<void> {
   setInterval(reportTick, REPORT_CHECK_MS);
 
   // The payroll "invoices due" summary, once a month on the configured day (config/payroll.json monthlySummary).
+  // Skipped entirely while INVOICES_ENABLED is off (src/lib/features.ts): no payroll email leaves the server before the rollout.
   const { maybeSendMonthlySummary } = await import("@/lib/payroll/admin");
-  const summaryTick = () => maybeSendMonthlySummary(new Date()).catch((e: Error) => console.error("[payroll] summary tick failed:", e.message));
+  const { invoicesEnabled } = await import("@/lib/features");
+  const summaryTick = () => (invoicesEnabled() ? maybeSendMonthlySummary(new Date()) : Promise.resolve()).catch((e: Error) => console.error("[payroll] summary tick failed:", e.message));
   setTimeout(summaryTick, FIRST_RUN_DELAY_MS + 20_000);
   setInterval(summaryTick, REPORT_CHECK_MS);
 

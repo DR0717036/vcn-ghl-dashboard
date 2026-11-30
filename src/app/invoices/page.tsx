@@ -6,11 +6,12 @@
 // id>. Nothing here touches GHL.
 
 import { requirePageUser } from "@/lib/guard";
+import { invoicesEnabled } from "@/lib/features";
 import { repViewOf } from "@/lib/me/context";
 import { attendanceForNow } from "@/lib/payroll/attendance";
 import { repInvoices } from "@/lib/payroll/invoices";
 import { salesReps, type Rep } from "@/lib/reps";
-import { redirect } from "next/navigation";
+import { redirect, notFound } from "next/navigation";
 import AttendanceCard from "../me/AttendanceCard";
 import InvoicesSection from "../me/InvoicesSection";
 import AdminInvoices from "./AdminInvoices";
@@ -45,6 +46,8 @@ function RepInvoices({ rep, viewingAs }: { rep: Rep; viewingAs: boolean }) {
 }
 
 export default async function InvoicesPage({ searchParams }: { searchParams: Promise<Search> }) {
+  // Payroll / invoicing is behind INVOICES_ENABLED until the owner turns it on for the reps.
+  if (!invoicesEnabled()) notFound();
   const sp = await searchParams;
   const asParam = first(sp.as);
   const user = await requirePageUser(asParam ? `/invoices?as=${encodeURIComponent(asParam)}` : "/invoices");
