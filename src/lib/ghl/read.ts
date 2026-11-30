@@ -91,6 +91,9 @@ export interface GhlContact {
   assignedTo?: string | null;
   source?: string | null;
   tags?: string[];
+  /** Present in the contacts list too (verified 2026-11-30); stored for the tracker cross-check. */
+  email?: string | null;
+  phone?: string | null;
 }
 
 /** Fields read from GET /contacts/{id} (Version 2021-07-28). Anything missing shows as "—". */

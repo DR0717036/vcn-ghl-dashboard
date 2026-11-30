@@ -301,12 +301,12 @@ async function syncContacts(now: string, firstSyncDone: boolean): Promise<PhaseR
   const res: PhaseResult = { phase: "contacts", ok: false, count: 0, warnings: [] };
   const sel = db.prepare(`SELECT assigned_to FROM contacts WHERE id = ?`);
   const up = db.prepare(`
-    INSERT INTO contacts (id, name, date_added, date_updated, assigned_to, source, tags, first_seen_at, last_seen_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO contacts (id, name, date_added, date_updated, assigned_to, source, tags, first_seen_at, last_seen_at, email, phone)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       name = excluded.name, date_added = excluded.date_added, date_updated = excluded.date_updated,
       assigned_to = excluded.assigned_to, source = excluded.source, tags = excluded.tags,
-      last_seen_at = excluded.last_seen_at`);
+      last_seen_at = excluded.last_seen_at, email = excluded.email, phone = excluded.phone`);
   const insAssign = db.prepare(`INSERT INTO assignment_events (contact_id, from_user, to_user, observed_at) VALUES (?, ?, ?, ?)`);
 
   try {
@@ -327,7 +327,7 @@ async function syncContacts(now: string, firstSyncDone: boolean): Promise<PhaseR
             insAssign.run(c.id, null, assigned, now);
           }
           const name = (c.contactName ?? [c.firstName, c.lastName].filter(Boolean).join(" ")).trim() || null;
-          up.run(c.id, name, isoOrNull(c.dateAdded), isoOrNull(c.dateUpdated), assigned, c.source ?? null, JSON.stringify(normTags(c.tags)), now, now);
+          up.run(c.id, name, isoOrNull(c.dateAdded), isoOrNull(c.dateUpdated), assigned, c.source ?? null, JSON.stringify(normTags(c.tags)), now, now, c.email?.trim() || null, c.phone?.trim() || null);
           res.count += 1;
         }
         db.exec("COMMIT");

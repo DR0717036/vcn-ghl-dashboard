@@ -437,8 +437,53 @@ export function getDb(): DatabaseSync {
       actor    TEXT NOT NULL,
       at       TEXT NOT NULL
     );
+
+    -- Google Sheets tracker cross-check (owner request 2026-11-30, decision 94).
+    -- Reference only: nothing here changes a dashboard number.
+    CREATE TABLE IF NOT EXISTS tracker_checks (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      started_at  TEXT NOT NULL,
+      finished_at TEXT,
+      ok          INTEGER,            -- NULL = running
+      summary     TEXT,
+      result      TEXT,               -- JSON TrackerReport
+      triggered_by TEXT               -- scheduler | the admin who ran it
+    );
+    -- Every mismatch ever seen, so the daily alert can report only new ones.
+    CREATE TABLE IF NOT EXISTS tracker_mismatches (
+      key           TEXT PRIMARY KEY, -- side + rep + identity
+      user_id       TEXT NOT NULL,
+      side          TEXT NOT NULL,    -- sheet_only | dashboard_only
+      first_seen_at TEXT NOT NULL,
+      last_seen_at  TEXT NOT NULL,
+      resolved_at   TEXT,             -- set when a check no longer finds it
+      alerted_at    TEXT,             -- set when an alert email carried it
+      detail        TEXT NOT NULL     -- JSON MismatchRow
+    );
+    CREATE TABLE IF NOT EXISTS tracker_alert_sends (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      day          TEXT NOT NULL,     -- YYYY-MM-DD New York
+      kind         TEXT NOT NULL,     -- scheduled | test
+      recipients   TEXT NOT NULL,
+      started_at   TEXT NOT NULL,
+      finished_at  TEXT,
+      ok           INTEGER,
+      count        INTEGER NOT NULL DEFAULT 0,  -- mismatches in the email (0 = skipped, nothing new)
+      message_id   TEXT,
+      error        TEXT,
+      triggered_by TEXT
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS tracker_alert_once ON tracker_alert_sends(day) WHERE kind = 'scheduled';
   `);
+  // Columns added after the table existed (SQLite has no ADD COLUMN IF NOT EXISTS).
+  ensureColumn(db, "contacts", "email", "TEXT");
+  ensureColumn(db, "contacts", "phone", "TEXT");
   return db;
+}
+
+function ensureColumn(d: DatabaseSync, table: string, column: string, type: string): void {
+  const cols = (d.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
+  if (!cols.includes(column)) d.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
 }
 
 export interface SnapshotRow {

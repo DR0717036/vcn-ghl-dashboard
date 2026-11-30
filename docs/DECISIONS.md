@@ -1511,3 +1511,46 @@ the build brief. Newest at the bottom. Each entry has the date it was decided.
     (typecheck + the suite) is the deploy gate; `npm run build` runs the
     reconciliation first when a dashboard is reachable and says so when it
     is not (the Railway build machine has no data).
+
+94. **Google Sheets tracker cross-check, read-only (owner request
+    2026-11-30).** The team logs every submission in a Google Sheets
+    enrollment tracker (one tab per rep, weekly blocks of 15 slots). The
+    whole tracker is published to the web and config/tracker-sheets.json
+    holds that address; the dashboard discovers the tab ids from the pubhtml
+    page and reads each tab as CSV (pub?gid=<id>&single=true&output=csv), so
+    no Google account, API key or Railway variable is needed. Tabs map to
+    reps by name (Tony N, Michael Nieves, Miguel, William, Jorge A); Jesse,
+    Sebastian, Bryan Herrera, Legacy (Other Reps), Sync Log and Lists are
+    ignored; any other tab is listed as "needs a decision" on the Mapping
+    page, on the card and in the alert, and is not compared. A row is a
+    logged submission when First Name, Last Name and Submission Date are
+    filled. After every automatic sync (outside the sync's phases, so a
+    Google outage never marks a sync partial) src/lib/tracker/run.ts
+    compares each tab with the submission ledger (decision 93) for the
+    current and the previous calendar month: a logged row and a counted
+    submission match when phone or email agree, or the names agree (exact,
+    same last name and first initial, or a small spelling distance), and the
+    dates are at most 3 days apart; each side is used once. What is left is a
+    mismatch with a likely reason from the cache: wrong GHL stage, wrong
+    pipeline, missing fy27 tag, different owner at the event, date off,
+    logged twice, no stage-entry event on record, no opportunity, not found
+    in GHL (logged but not counted); not logged, logged on another rep's tab,
+    date off (counted but not logged). For this the contacts sync now also
+    stores each contact's email and phone (GHL's contact list carries both;
+    verified 2026-11-30), two new columns on the contacts table. Results are
+    stored in tracker_checks; every mismatch ever seen is kept in
+    tracker_mismatches with first/last seen, resolved and alerted times. The
+    admin Rep Performance section gets a "Tracker vs dashboard" card (per
+    rep: matched / logged-not-counted / counted-not-logged for each month,
+    status, and a Details drilldown of the unmatched rows with reasons and
+    GHL links, plus the matched pairs); the Mapping page gets a "Tracker
+    cross-check" section (sheet, tabs, last checks, alert log).
+    /api/admin/tracker returns the last report, ?run=1 runs a check now,
+    ?preview=1 renders the alert email, POST {action:"test-email"} sends it
+    to the signed-in admin only. Alerts: once a day at 7:00 PM New York an
+    email from info@ to diego@ and tonyn@ lists the mismatches not carried by
+    an earlier email, grouped by rep with the reason; skipped (and the skip
+    logged in tracker_alert_sends) when there is nothing new; 4-hour catch-up
+    window; production only unless TRACKER_SCHEDULER=1. The sheet is
+    reference only: it never changes a dashboard number, and nothing is ever
+    written to the sheet or to GHL.

@@ -6253,3 +6253,85 @@ tr:hover .lb-viewas,
 .inv-override-hint { margin: var(--s-3) 0 0; }
 .inv-override-form.is-picked { border-color: #c62828; box-shadow: 0 0 0 2px rgba(198, 40, 40, 0.25); }
 .inv-btn-mini { font-size: 11px; padding: 2px 8px; vertical-align: middle; }
+
+/* ---- Tracker vs dashboard (Google Sheets cross-check) ---- */
+.tracker-table td.tracker-counts {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.tracker-sep {
+  color: var(--text-muted);
+  margin: 0 4px;
+  font-weight: 400;
+}
+.tracker-ok {
+  color: var(--status-good);
+}
+.tracker-warn {
+  color: var(--status-warn);
+}
+.tracker-zero {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+.tracker-legend .tracker-ok,
+.tracker-legend .tracker-warn {
+  font-weight: 700;
+}
+.tracker-actions {
+  text-align: right;
+}
+.tracker-details-btn {
+  cursor: pointer;
+}
+.tracker-modal {
+  max-width: 1100px;
+}
+.tracker-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: var(--s-2);
+}
+.tracker-drill-part {
+  margin-top: var(--s-4);
+}
+.tracker-drill-part h3 {
+  font-size: var(--text-base);
+  margin: 0 0 var(--s-1);
+}
+.tracker-drill-table td {
+  vertical-align: top;
+}
+.tracker-drill-table .tracker-date,
+.tracker-drill-table .tracker-name {
+  white-space: nowrap;
+}
+.tracker-reason b {
+  color: var(--text-primary);
+}
+.tracker-drill-table {
+  table-layout: fixed;
+  width: 100%;
+}
+.tracker-drill-table th:nth-child(1),
+.tracker-drill-table td:nth-child(1) {
+  width: 15%;
+}
+.tracker-drill-table th:nth-child(2),
+.tracker-drill-table td:nth-child(2) {
+  width: 10%;
+}
+.tracker-drill-table th:nth-child(3),
+.tracker-drill-table td:nth-child(3) {
+  width: 14%;
+}
+.tracker-drill-table th:nth-child(4),
+.tracker-drill-table td:nth-child(4) {
+  width: 21%;
+}
+.tracker-drill-table td.note,
+.tracker-drill-table td.tracker-name {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

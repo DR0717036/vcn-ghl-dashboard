@@ -46,6 +46,8 @@ import Dock from "./Dock";
 import { SECTIONS } from "./sections";
 import SubmissionsCard from "./SubmissionsCard";
 import BountiesCard from "./BountiesCard";
+import TrackerCard from "./TrackerCard";
+import { latestTrackerCheck } from "@/lib/tracker/run";
 import RepCards from "./RepCards";
 import Leaderboard from "./Leaderboard";
 import { computeRepPerformance } from "@/lib/repPerformance";
@@ -159,6 +161,8 @@ export default async function ScorecardPage({ searchParams }: { searchParams: Pr
   // Names the selected range for drilldown requests (same keys the page itself reads).
   const rangeQuery = new URLSearchParams({ range: key, ...(key === "custom" && from ? { from } : {}), ...(key === "custom" && to ? { to } : {}) }).toString() + semesterQuery(semester);
   const repPerf = computeRepPerformance({ range, now, repCalls, repAppts, submissions, commission, responseTimes, leadsByUser, rangeQuery, rangeLabel: range.label });
+  // Tracker vs dashboard (config/tracker-sheets.json): the last stored cross-check, current and previous month, whatever range is selected.
+  const tracker = latestTrackerCheck();
   // Bounties (config/bounties.json): the week in progress and the semester standings, as of now (not the selected range).
   const bounties = computeBountyBoard(now);
 
@@ -394,6 +398,9 @@ export default async function ScorecardPage({ searchParams }: { searchParams: Pr
           <RepCards data={repPerf} rangeLabel={range.label} />
           <div className="kpi-row cols-1">
             <BountiesCard b={bounties} />
+          </div>
+          <div className="kpi-row cols-1">
+            <TrackerCard latest={tracker} />
           </div>
           <Leaderboard data={repPerf} rangeLabel={range.label} />
         </div>

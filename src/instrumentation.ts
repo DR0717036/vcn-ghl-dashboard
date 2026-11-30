@@ -16,6 +16,7 @@ export async function register(): Promise<void> {
   g.__vcnSchedulerStarted = true;
 
   const { runCoreSync, isCoreSyncRunning } = await import("@/lib/sync/core");
+  const { runTrackerCheck, isTrackerRunning } = await import("@/lib/tracker/run");
   const tick = async () => {
     if (isCoreSyncRunning()) return;
     try {
@@ -23,6 +24,16 @@ export async function register(): Promise<void> {
       console.log(`[sync] core sync ${r.ok ? "complete" : "finished with problems"}: ${r.phases.map((p) => `${p.phase}=${p.ok ? p.count : "FAILED"}`).join(" ")}`);
     } catch (e) {
       console.error("[sync] core sync failed:", (e as Error).message);
+    }
+    // The Google Sheets tracker cross-check (config/tracker-sheets.json), after the data it compares against is fresh.
+    // Outside the sync's phases on purpose: a Google outage must never mark a sync as partial.
+    if (!isTrackerRunning()) {
+      try {
+        const t = await runTrackerCheck("scheduler");
+        console.log(`[tracker] ${t.error ? "check failed: " + t.error : `checked ${t.reps.length} tabs: ${t.totals.matched} matched, ${t.totals.sheetOnly} logged-not-counted, ${t.totals.dashboardOnly} counted-not-logged`}`);
+      } catch (e) {
+        console.error("[tracker] check failed:", (e as Error).message);
+      }
     }
   };
   setTimeout(tick, FIRST_RUN_DELAY_MS);
@@ -38,4 +49,10 @@ export async function register(): Promise<void> {
   const summaryTick = () => maybeSendMonthlySummary(new Date()).catch((e: Error) => console.error("[payroll] summary tick failed:", e.message));
   setTimeout(summaryTick, FIRST_RUN_DELAY_MS + 20_000);
   setInterval(summaryTick, REPORT_CHECK_MS);
+
+  // The daily tracker alert (config/tracker-sheets.json alerts): once a day at the send time, only when something is new.
+  const { maybeSendTrackerAlert } = await import("@/lib/tracker/alerts");
+  const trackerTick = () => maybeSendTrackerAlert(new Date()).catch((e: Error) => console.error("[tracker] alert tick failed:", e.message));
+  setTimeout(trackerTick, FIRST_RUN_DELAY_MS + 30_000);
+  setInterval(trackerTick, REPORT_CHECK_MS);
 }

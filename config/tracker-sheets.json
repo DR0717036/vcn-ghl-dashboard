@@ -1,0 +1,22 @@
+{
+  "_comment": "Read-only cross-check of the team's Google Sheets enrollment tracker against the dashboard's submission ledger (owner request 2026-11-30; docs/DECISIONS.md #94). publishedUrl is the whole tracker published to the web (File > Share > Publish to web); the dashboard reads each tab's CSV from it (pub?gid=<tab id>&single=true&output=csv) after discovering the tab ids from the pubhtml page every time it checks, so a renamed or added tab is noticed. tabs: tab name -> the rep's GHL user id (config/sales-reps.json). ignoredTabs: tabs that are not a current rep's log. Any other tab is listed on the Mapping page and in the alert as 'needs a decision' and is not compared. dateToleranceDays: a logged row and a counted submission match when phone or email agree, or the names agree (fuzzy), and the dates are at most this many days apart. The check runs after every automatic sync for the current and the previous calendar month. alerts: once a day at sendTime (America/New_York) an email lists the mismatches found since the last email; it is skipped (and the skip logged) when there is nothing new; catchUpHours = how long after sendTime a missed send may still go out. The sheet is reference only: it never changes a dashboard number, and nothing is ever written to the sheet or to GHL.",
+  "enabled": true,
+  "publishedUrl": "https://docs.google.com/spreadsheets/d/e/2PACX-1vSoueyS63YM5S2SvWV0qeW_1GIvzlCY3rOnMBFKj2wv7_UuMRk6niSwh9wnJ3EAooPZjPVMLI4mRGox/pubhtml",
+  "tabs": {
+    "Tony N": "ZcAj80dEDtC4yvJTBilP",
+    "Michael Nieves": "Ll4hIijoZ5PscaEsqMpp",
+    "Miguel": "zAScZsaQOAHdH4asBzY7",
+    "William": "qpXxqyAmfmhYPvS1DvsE",
+    "Jorge A": "R8AguELhlH1L0Pfw8nEk"
+  },
+  "ignoredTabs": ["Jesse", "Sebastian", "Bryan Herrera", "Legacy (Other Reps)", "Sync Log", "Lists"],
+  "dateToleranceDays": 3,
+  "alerts": {
+    "enabled": true,
+    "sendTime": { "hour": 19, "minute": 0 },
+    "catchUpHours": 4,
+    "recipients": ["diego@intelagentmedia.com", "tonyn@intelagentmedia.com"],
+    "from": { "name": "VCN Sales Dashboard", "address": "info@intelagentmedia.com" },
+    "subject": "VCN Tracker vs dashboard · {date}"
+  }
+}

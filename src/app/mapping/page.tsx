@@ -23,6 +23,9 @@ import {
   type UsersSnapshot,
 } from "@/lib/sync/mapping";
 import RefreshButton from "./RefreshButton";
+import { trackerConfig } from "@/lib/tracker/config";
+import { latestTrackerCheck, latestTrackerChecks } from "@/lib/tracker/run";
+import { latestTrackerAlertSends, nextAlertAt } from "@/lib/tracker/alerts";
 import { requireAdminPage } from "@/lib/guard";
 
 export const dynamic = "force-dynamic";
@@ -129,6 +132,12 @@ export default async function MappingPage() {
   // Weekly sales report email: schedule and the send log
   const reportCfg = weeklyReportConfig();
   const reportSends = latestWeeklyReportSends(10);
+  // Tracker cross-check (config/tracker-sheets.json).
+  const trackerCfg = trackerConfig();
+  const trackerLatest = latestTrackerCheck();
+  const trackerChecks = latestTrackerChecks(6);
+  const trackerSends = latestTrackerAlertSends(10);
+  const trackerNext = nextAlertAt(new Date());
   const reportNow = new Date();
   const nextWeekly = nextScheduledInstant(reportNow, reportCfg).toISOString();
   const nextMidweek = nextScheduledInstant(reportNow, reportCfg.midweek).toISOString();
@@ -396,6 +405,128 @@ export default async function MappingPage() {
           </table>
         ) : (
           <p className="note">No report has been sent yet.</p>
+        )}
+      </section>
+
+      {/* ---- Tracker cross-check ---- */}
+      <section className="card" id="tracker">
+        <h2>Tracker cross-check (Google Sheet)</h2>
+        <p className="note">
+          After every automatic sync the dashboard reads the team&apos;s enrollment tracker (a Google Sheet published to the web; read as CSV, no
+          Google account) and compares each rep&apos;s tab with the submission ledger for the current and the previous month: logged but not
+          counted, and counted but not logged, matched on phone, email or name (fuzzy) with dates at most {trackerCfg.dateToleranceDays} days
+          apart. Results show on the Rep Performance card &quot;Tracker vs dashboard&quot;. The sheet is reference only: it never changes a
+          dashboard number, and nothing is written to the sheet or to GHL. Settings live in config/tracker-sheets.json.
+        </p>
+        <div className="status-bar">
+          <span>
+            <b>Sheet:</b>{" "}
+            {trackerCfg.publishedUrl ? (
+              <a href={trackerCfg.publishedUrl} target="_blank" rel="noreferrer">
+                published tracker
+              </a>
+            ) : (
+              "not configured"
+            )}{" "}
+            {trackerCfg.enabled ? <span className="pill pill-ok">enabled</span> : <span className="pill pill-warn">off (enabled: false)</span>}
+          </span>
+          <span>
+            <b>Tabs compared:</b> {Object.keys(trackerCfg.tabs).join(", ") || "none"}
+          </span>
+          <span>
+            <b>Ignored tabs:</b> {trackerCfg.ignoredTabs.join(", ") || "none"}
+          </span>
+          <span>
+            <b>Last check:</b> {trackerLatest ? when(trackerLatest.row.started_at) : "never"}{" "}
+            {trackerLatest ? trackerLatest.row.ok === 1 ? <span className="pill pill-ok">read</span> : <span className="pill pill-bad">failed</span> : null}
+          </span>
+          <span>
+            <b>Daily alert:</b> {trackerCfg.alerts.sendTime.hour}:{String(trackerCfg.alerts.sendTime.minute).padStart(2, "0")} New York{" "}
+            {trackerCfg.alerts.enabled ? <span className="pill pill-ok">enabled · next {when(trackerNext.toISOString())}</span> : <span className="pill pill-warn">off (alerts.enabled: false)</span>}
+          </span>
+          <span>
+            <b>Alert recipients:</b> {trackerCfg.alerts.recipients.length ? trackerCfg.alerts.recipients.join(", ") : "none configured"}
+          </span>
+          <span>
+            <b>From:</b> {trackerCfg.alerts.from.address || "not set"} {gmail.ok ? <span className="pill pill-ok">Gmail credentials set</span> : <span className="pill pill-bad">{gmail.reason}</span>}
+          </span>
+        </div>
+        {trackerLatest?.report && trackerLatest.report.unmappedTabs.length > 0 ? (
+          <div className="callout callout-warn">
+            <b>Tabs that need a decision:</b> {trackerLatest.report.unmappedTabs.map((t) => `"${t.name}"`).join(", ")} — on the sheet but neither mapped to a rep
+            nor on the ignore list, so not compared. Add each to <code>tabs</code> (with the rep&apos;s GHL user id) or to <code>ignoredTabs</code>.
+          </div>
+        ) : null}
+        {trackerLatest?.report && trackerLatest.report.missingTabs.length > 0 ? (
+          <div className="callout callout-warn">
+            <b>Mapped tabs the sheet no longer has:</b> {trackerLatest.report.missingTabs.join(", ")}. Was a tab renamed?
+          </div>
+        ) : null}
+        {trackerLatest?.report && trackerLatest.report.tabs.length > 0 ? (
+          <p className="note">
+            Tabs found on the sheet: {trackerLatest.report.tabs.map((t) => `${t.name} (gid ${t.gid})`).join(" · ")}
+          </p>
+        ) : null}
+        {trackerChecks.length > 0 ? (
+          <table>
+            <thead>
+              <tr>
+                <th>Checked</th>
+                <th>Duration</th>
+                <th>Result</th>
+                <th>What happened</th>
+                <th>Run by</th>
+              </tr>
+            </thead>
+            <tbody>
+              {trackerChecks.map((r) => (
+                <tr key={r.id}>
+                  <td>{when(r.started_at)}</td>
+                  <td>{duration(r.started_at, r.finished_at)}</td>
+                  <td>{r.ok === 1 ? <span className="pill pill-ok">read</span> : r.ok === 0 ? <span className="pill pill-bad">failed</span> : <span className="pill pill-info">running</span>}</td>
+                  <td className="note">{r.summary ?? "In progress."}</td>
+                  <td className="note">{r.triggered_by ?? "scheduler"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <p className="note">No check has run yet; the first one follows the next automatic sync.</p>
+        )}
+        <h3 className="note">Alert emails</h3>
+        {trackerSends.length > 0 ? (
+          <table>
+            <thead>
+              <tr>
+                <th>Day</th>
+                <th>Kind</th>
+                <th>Started</th>
+                <th>Result</th>
+                <th>To</th>
+                <th>Details</th>
+              </tr>
+            </thead>
+            <tbody>
+              {trackerSends.map((r) => (
+                <tr key={r.id}>
+                  <td>{day(r.day + "T12:00:00")}</td>
+                  <td>{r.kind === "test" ? <span className="pill pill-info">test</span> : "scheduled"}</td>
+                  <td>{when(r.started_at)}</td>
+                  <td>
+                    {r.ok === 1 && r.count === 0 ? <span className="pill pill-neutral">skipped</span> : r.ok === 1 ? <span className="pill pill-ok">sent</span> : r.ok === 0 ? <span className="pill pill-bad">failed</span> : <span className="pill pill-info">sending</span>}
+                  </td>
+                  <td>{r.recipients}</td>
+                  <td className="note">
+                    {r.count > 0 ? `${r.count} mismatch${r.count === 1 ? "" : "es"}` : ""}
+                    {r.error ? `${r.count > 0 ? " · " : ""}${r.error}` : ""}
+                    {r.triggered_by && r.triggered_by !== "scheduler" ? ` · by ${r.triggered_by}` : ""}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <p className="note">No alert has been sent or skipped yet. The first decision is made at the next send time after a check has run that day.</p>
         )}
       </section>
 
