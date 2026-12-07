@@ -5,7 +5,7 @@
 // attendance overrides, PDF / CSV) or a rep's own view with ?as=<GHL user
 // id>. Nothing here touches GHL.
 
-import { requirePageUser } from "@/lib/guard";
+import { requirePage } from "@/lib/guard";
 import { invoicesEnabled } from "@/lib/features";
 import { repViewOf } from "@/lib/me/context";
 import { attendanceForNow } from "@/lib/payroll/attendance";
@@ -50,7 +50,7 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Pro
   if (!invoicesEnabled()) notFound();
   const sp = await searchParams;
   const asParam = first(sp.as);
-  const user = await requirePageUser(asParam ? `/invoices?as=${encodeURIComponent(asParam)}` : "/invoices");
+  const user = await requirePage("invoices", asParam ? `/invoices?as=${encodeURIComponent(asParam)}` : "/invoices");
   if (user.role === "rep") {
     const rep = salesReps.find((r) => r.userId === user.repUserId);
     if (!rep) redirect("/login?error=Configuration");

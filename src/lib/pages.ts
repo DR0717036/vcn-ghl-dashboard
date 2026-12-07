@@ -48,6 +48,7 @@ export const pageDef = (key: PageKey): PageDef => PAGES.find((p) => p.key === ke
 export function pageForPath(pathname: string): PageKey | null {
   if (pathname === "/" || pathname === "/me" || pathname.startsWith("/me/")) return "dashboard";
   if (pathname === "/mapping" || pathname.startsWith("/mapping/")) return "settings";
+  if (pathname === "/denied") return "dashboard"; // the 404 route src/proxy.ts rewrites refused pages to; open to everyone, always answers 404
   for (const p of PAGES) {
     if (p.key === "dashboard") continue;
     if (pathname === p.path || pathname.startsWith(p.path + "/")) return p.key;

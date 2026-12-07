@@ -17,8 +17,8 @@ import { roleFor } from "@/lib/users";
 
 const OPEN_PAGES = new Set(["/login"]);
 
-/** A path no page answers, so Next renders the 404 page (src/app/not-found.tsx). */
-const NOT_FOUND_PATH = "/__not-found";
+/** A route that answers 404 with the not-found page (src/app/denied/page.tsx); the production server cannot rewrite to an address no route answers. */
+const NOT_FOUND_PATH = "/denied";
 
 export default auth((req) => {
   const { pathname } = req.nextUrl;
@@ -32,7 +32,7 @@ export default auth((req) => {
     if (pathname === "/") return NextResponse.redirect(new URL("/me", req.nextUrl.origin));
     const page = pageForPath(pathname);
     if (page && mayOpenPage(page, { role, email })) return NextResponse.next();
-    return NextResponse.rewrite(new URL(NOT_FOUND_PATH, req.nextUrl.origin), { status: 404 });
+    return NextResponse.rewrite(new URL(NOT_FOUND_PATH, req.nextUrl.origin));
   }
   if (pathname.startsWith("/api/")) {
     return NextResponse.json({ ok: false, error: "Sign in required." }, { status: 401 });

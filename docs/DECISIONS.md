@@ -1650,8 +1650,8 @@ the build brief. Newest at the bottom. Each entry has the date it was decided.
     sign-in addresses, read on every request with a modification-time check
     so the owner can grant a rep a page (e.g. Ask AI) without code. Admins
     always see everything. A rep who may not open a page gets a 404 from
-    src/proxy.ts (rewritten to a path no page answers, so Next renders
-    src/app/not-found.tsx) and again from the page's own requirePage guard;
+    src/proxy.ts (rewritten to /denied, a route that answers 404 with
+    src/app/not-found.tsx; a path no route answers gave a 500 on the host) and again from the page's own requirePage guard;
     the entry is also left out of their sidebar. tests/rep-views.test.mjs
     checks, for the admin and every rep who can sign in, which entries the
     sidebar shows and which pages answer 200 or 404, driven by the same

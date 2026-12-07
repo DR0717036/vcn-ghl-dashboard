@@ -6,7 +6,7 @@
 // admins open any rep's with ?as=<GHL user id>. Nothing here touches GHL.
 
 import { fmtDateTime } from "@/lib/dates";
-import { requirePageUser } from "@/lib/guard";
+import { requirePage } from "@/lib/guard";
 import { invoicesEnabled } from "@/lib/features";
 import { invoiceDraft } from "@/lib/payroll/invoices";
 import { STATUS_LABEL, TYPE_LABEL } from "@/lib/payroll/store";
@@ -31,7 +31,7 @@ export default async function PayrollInvoicePage({ params, searchParams }: { par
   const sp = await searchParams;
   const asParam = first(sp.as);
   const path = `/invoices/${type}/${key}${asParam ? `?as=${encodeURIComponent(asParam)}` : ""}`;
-  const user = await requirePageUser(path);
+  const user = await requirePage("invoices", path);
   const rep = user.role === "rep" ? salesReps.find((r) => r.userId === user.repUserId) : asParam ? salesReps.find((r) => r.userId === asParam) : undefined;
   if (!rep) redirect(user.role === "rep" ? "/login?error=Configuration" : "/invoices");
   if (type !== "base" && type !== "commission") redirect("/invoices");
