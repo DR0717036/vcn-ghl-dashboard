@@ -12,6 +12,10 @@
 //   2. Rendered pages: for This Month and Last Month, the numbers in the
 //      admin page's HTML (data-* hooks on the table cells) must equal the
 //      numbers in /me's HTML for each rep.
+//   3. Enrolled / Won cards (owner request 2026-12-07): the admin Army card
+//      and every semester's card must equal the Won Opportunities section
+//      (Became Won During Period) and the sum of the rep cards, and the
+//      admin page HTML must show the same count.
 // A side-by-side table is printed for every range. Nothing here writes
 // anywhere, and the secret and cookies are never printed.
 //
@@ -104,6 +108,23 @@ const attr = (html, re, what) => {
   return m[1] === "" ? null : Number(m[1]);
 };
 
+describe("admin Enrolled / Won cards = Won Opportunities section = rep cards (same list, every range)", () => {
+  for (const key of RANGES) {
+    test(key, () => {
+      const r = reports[key];
+      assert.ok(r, `no report for ${key}`);
+      assert.ok(Array.isArray(r.won) && r.won.length >= 2, "no won checks in the report");
+      const lines = [`\n  ${r.label} · Enrolled / Won`];
+      for (const w of r.won) {
+        const ws = w.wonSection ? `${w.wonSection.count} / ${usd(w.wonSection.value)} (${w.wonSection.source})` : "n/a";
+        lines.push(`  ${pad(w.title, 28)}card ${w.card.count} / ${usd(w.card.value)} · Won section ${ws} · rep pages ${w.reps.map((x) => `${x.name} ${x.repPage}`).join(", ")}${w.offRoster ? ` + off-roster ${w.offRoster}` : ""} · ${w.diffs.length === 0 ? "match" : "DIFF: " + w.diffs.join("; ")}`);
+      }
+      console.log(lines.join("\n"));
+      for (const w of r.won) assert.deepEqual(w.diffs, [], `${w.title} · ${r.label}: ${w.diffs.join("; ")}`);
+    });
+  }
+});
+
 describe("rendered admin page = rendered /me (HTML hooks)", () => {
   for (const key of PAGE_RANGES) {
     test(key, async () => {
@@ -111,6 +132,13 @@ describe("rendered admin page = rendered /me (HTML hooks)", () => {
       assert.ok(r, `no report for ${key}`);
       const adminPage = await get(`/?range=${key}`, admin);
       assert.equal(adminPage.status, 200, `admin page answered ${adminPage.status}`);
+      // The two Enrolled / Won cards on the page (Army, and the default semester) show the reconciled counts.
+      const defaultSemester = (readJson("config/ghl-mapping.json").semesters?.list ?? []).find((s) => s.default);
+      for (const w of r.won.filter((x) => x.key === "wonArmy" || x.key === defaultSemester?.wonKey)) {
+        const id = w.key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const count = attr(adminPage.text, new RegExp(`data-kpi="${id}"[\\s\\S]*?data-won-count="(\\d+)"`), `${w.title} card`);
+        assert.equal(count, w.card.count, `${w.title} · ${r.label}: the admin page shows ${count}, the function ${w.card.count}`);
+      }
       for (const row of r.rows) {
         const id = row.userId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
         const cell = adminPage.text.match(new RegExp(`data-user="${id}"[^>]*data-ca101="(\\d+)"[^>]*data-iau-all="(\\d+)"[^>]*data-combined="(\\d+)"`));

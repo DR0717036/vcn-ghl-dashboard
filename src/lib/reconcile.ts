@@ -14,10 +14,15 @@ import { resolveRange, type RangeKey } from "@/lib/dates";
 import { defaultSemester, semesters } from "@/lib/mapping-config";
 import { computeRepOverview } from "@/lib/me/overview";
 import { computeRepPace } from "@/lib/me/pace";
-import { computeMySubmissions } from "@/lib/me/submissions";
+import { computeMySubmissions, repWonIn } from "@/lib/me/submissions";
 import { coverage } from "@/lib/metrics";
 import { activeReps } from "@/lib/reps";
 import { computeSubmissions } from "@/lib/submissions";
+import { computeWonCard, semesterWonStage, type WonCardResult } from "@/lib/wonCards";
+import { computeCurrentPrograms, computeHeadline, wonOpps } from "@/lib/wonRow";
+import type { Rep } from "@/lib/reps";
+import type { DateRange } from "@/lib/dates";
+import type { Semester } from "@/lib/mapping-config";
 
 export const RECONCILE_RANGES = ["today", "this_week", "this_month", "last_month"] as const satisfies readonly RangeKey[];
 export type ReconcileRange = (typeof RECONCILE_RANGES)[number];
@@ -44,13 +49,61 @@ export interface ReconcileRow {
   diffs: string[];
 }
 
+/** One admin Enrolled / Won card against the Won Opportunities section and the rep cards (owner request 2026-12-07). */
+export interface WonCheck {
+  key: string;
+  title: string;
+  card: { count: number; value: number };
+  /** The Won Opportunities section's figure for the same wons in Became Won During Period mode: the Army CA pipeline total, or the Current Programs row of the semester's stage (null when that stage is not a current program). */
+  wonSection: { count: number; value: number; source: string } | null;
+  /** Each roster rep: the card's per-owner line and the rep's own Enrolled / Won card for the same program and semester. */
+  reps: { userId: string; name: string; card: number; repPage: number }[];
+  /** Wons owned by nobody or by users off the rep roster; with the rep pages they add up to the card. */
+  offRoster: number;
+  diffs: string[];
+}
+
 export interface ReconcileReport {
   range: ReconcileRange;
   label: string;
   /** Last successful core sync (ISO), so a report can be tied to the data it saw. */
   asOf: string | null;
   rows: ReconcileRow[];
+  /** The Enrolled / Won · Army card and one check per configured semester's Enrolled / Won card. */
+  won: WonCheck[];
   allMatch: boolean;
+}
+
+function wonChecks(range: DateRange, roster: Rep[]): WonCheck[] {
+  const opps = wonOpps("period", range);
+  const headline = computeHeadline(opps, "period", range);
+  const programs = computeCurrentPrograms(opps, "period");
+  const check = (card: WonCardResult, wonSection: WonCheck["wonSection"], program: "army" | "veteran", semester: Semester | null): WonCheck => {
+    const diffs: string[] = [];
+    if (wonSection && (wonSection.count !== card.count || Math.round(wonSection.value) !== Math.round(card.value))) {
+      diffs.push(`Won section (${wonSection.source}) ${wonSection.count} / ${Math.round(wonSection.value)} · card ${card.count} / ${Math.round(card.value)}`);
+    }
+    const reps = roster.map((rep) => {
+      const repPage = repWonIn(rep, range, program, semester).length;
+      const line = card.reps.find((r) => r.userId === rep.userId)?.count ?? 0;
+      if (line !== repPage) diffs.push(`${rep.name}: card line ${line} · rep page ${repPage}`);
+      return { userId: rep.userId, name: rep.name, card: line, repPage };
+    });
+    const offRoster = card.reps.filter((r) => !r.onRoster).reduce((s, r) => s + r.count, 0);
+    const sum = reps.reduce((s, r) => s + r.repPage, 0) + offRoster;
+    if (sum !== card.count) diffs.push(`rep pages ${sum - offRoster} + off-roster ${offRoster} = ${sum} · card ${card.count}`);
+    return { key: card.key, title: card.title, card: { count: card.count, value: card.value }, wonSection, reps, offRoster, diffs };
+  };
+  const armyPipelines = headline.byPipeline.filter((p) => p.kind === "army");
+  const out: WonCheck[] = [
+    check(computeWonCard(range, "army", null), { count: armyPipelines.reduce((s, p) => s + p.totals.count, 0), value: armyPipelines.reduce((s, p) => s + p.totals.value, 0), source: "Army CA pipeline" }, "army", null),
+  ];
+  for (const s of semesters()) {
+    const stage = semesterWonStage(s);
+    const row = stage ? programs.stages.find((x) => x.stageId === stage.stageId) : undefined;
+    out.push(check(computeWonCard(range, "veteran", s), row ? { count: row.totals.count, value: row.totals.value, source: `Current Programs "${row.label}"` } : null, "veteran", s));
+  }
+  return out;
 }
 
 const sumOrNull = (vals: (number | null)[]): number | null => (vals.every((v) => v === null) ? null : vals.reduce<number>((s, v) => s + (v ?? 0), 0));
@@ -148,5 +201,6 @@ export function reconcile(key: ReconcileRange, now: Date = new Date()): Reconcil
     return { userId: rep.userId, name: rep.name, admin, rep: { combined, army, veteran, commission: repCommission, sources }, diffs };
   });
 
-  return { range: key, label: range.label, asOf: coverage().lastCoreSyncOkAt ?? null, rows, allMatch: rows.every((r) => r.diffs.length === 0) };
+  const won = wonChecks(range, roster);
+  return { range: key, label: range.label, asOf: coverage().lastCoreSyncOkAt ?? null, rows, won, allMatch: rows.every((r) => r.diffs.length === 0) && won.every((w) => w.diffs.length === 0) };
 }

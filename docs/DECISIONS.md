@@ -1603,3 +1603,22 @@ the build brief. Newest at the bottom. Each entry has the date it was decided.
     status not Showed / No-show / Cancelled / Invalid, which equals the old
     Confirmed-or-New rule for every appointment in the cache. Nothing is
     written to GHL; marking happens there.
+
+97. **Admin Enrolled / Won cards (owner request 2026-12-07).** The Submissions
+    section's Army row ends with "Enrolled / Won · Army" (Army CA pipeline,
+    opportunity status = won, first won transition per opportunity id inside
+    the period) and the Veteran row with "Enrolled / Won · <semester>" (wons
+    in the selected semester's "Enrolled Won (<semester>)" stage, following
+    the semester dropdown; Spring Session 1 by default). Same anatomy as the
+    milestone cards: won count and Opportunity Value, change vs prior, goal
+    pill (config/goals.json; both keys sit in noGoal until the owner sets a
+    rate), per-bucket chart, clickable with a Details drilldown of the won
+    opportunities and per-owner lines. Both are filters of wonOpps("period"),
+    the Won Opportunities section's own list (src/lib/wonCards.ts,
+    wonListFor), and the rep cards (repWonIn) are that list narrowed to the
+    opportunity owner at the won event, so the Army card equals the Won
+    section's Army CA pipeline total, the semester card equals its Current
+    Programs row, and the rep cards plus any off-roster owners add up to each
+    card. /api/admin/reconcile reports these checks (won) and
+    tests/reconcile.test.mjs fails on any difference, also checking the
+    rendered admin page. Nothing is written to GHL.

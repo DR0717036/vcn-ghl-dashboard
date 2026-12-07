@@ -671,6 +671,10 @@ export function wonDrilldown(which: string, arg: string, mode: WonMode, range: D
   } else if (which === "pipeline") {
     list = opps.filter((o) => o.pipelineId === arg);
     title = `${list[0]?.pipelineName ?? mappingConfig.pipelines.find((p) => p.id === arg)?.name ?? arg} · won`;
+  } else if (which === "program") {
+    // The admin Enrolled / Won · Army card (src/lib/wonCards.ts): every won in the program's pipeline, whatever stage it was won in.
+    list = opps.filter((o) => o.programKind === arg);
+    title = `Enrolled / Won · ${arg === "army" ? "Army CA" : arg === "veteran" ? "Veteran G.I. Bill" : arg} · ${MODE_LABEL[mode]}`;
   } else if (which === "stage") {
     list = opps.filter((o) => o.stageId === arg);
     title = `${list[0]?.stageName ?? stageIndex().stages.get(arg) ?? arg} · won`;

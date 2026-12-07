@@ -31,6 +31,7 @@ import { coverage } from "@/lib/metrics";
 import { firstEvents, userNames, type EventRow } from "@/lib/milestones";
 import type { Rep } from "@/lib/reps";
 import { computeSubmissions, iauKeys } from "@/lib/submissions";
+import { wonListFor } from "@/lib/wonCards";
 import { wonOpps, wonRow, type WonOpp } from "@/lib/wonRow";
 import { repRow, type RepDrillResult } from "./repSafe";
 import { bestMonthFor, goalPartFor, prevRangeOf, type BestMonth, type GoalPart } from "./shared";
@@ -302,8 +303,8 @@ function milestoneCard(key: string, rep: Rep, range: DateRange, title: string, s
 
 /** The rep's opportunities that first became won in the range, in the program (and, for Veterans, in the semester's Enrolled Won stage). */
 export function repWonIn(rep: Rep, range: DateRange, program: "army" | "veteran", semester: Semester | null): WonOpp[] {
-  const stageIds = semester ? new Set([trackedMilestones().find((m) => m.key === semester.wonKey)?.stageId].filter((x): x is string => Boolean(x))) : null;
-  return wonOpps("period", range).filter((o) => o.assignedTo === rep.userId && o.programKind === program && (!stageIds || stageIds.has(o.stageId)));
+  // The admin Enrolled / Won cards' list (src/lib/wonCards.ts), narrowed to the opportunity owner at the won event, so the rep cards add up to the admin card.
+  return wonListFor(range, program, semester).filter((o) => o.assignedTo === rep.userId);
 }
 
 function wonCard(rep: Rep, range: DateRange, program: "army" | "veteran", semester: Semester | null, price: { cur: PriceIndex; prev: PriceIndex }): MyWonCard {

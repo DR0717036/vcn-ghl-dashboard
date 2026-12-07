@@ -22,6 +22,7 @@ import { computeRepCalls } from "@/lib/repCalls";
 import { bookedShowedSeries, computeRates, computeRepAppointments, computeStatusCards } from "@/lib/appointments";
 import { computeComparison, computeLosses, computeOutcome } from "@/lib/appointmentOutcomes";
 import { computeMarkList } from "@/lib/markOutcome";
+import { computeWonCard } from "@/lib/wonCards";
 import { buildLeads, computeAssignedByUser, computeLeadHeadlines, computeMatrix, computeOutcomes, computeSourceReport, computeStaleLeads } from "@/lib/leads";
 import { computeSubmissions } from "@/lib/submissions";
 import { CORE_SYNC_KIND } from "@/lib/sync/core";
@@ -37,6 +38,7 @@ import RepCallsCard from "./RepCallsCard";
 import { AppointmentRatesCard, AppointmentStatusCard, BookedVsShowedCard, RepAppointmentsCard } from "./AppointmentCards";
 import { AppointmentOutcomeCard, ArmyVsVeteranCard, PostAppointmentLossesCard } from "./AppointmentOutcomeCards";
 import MarkOutcomeCard from "./MarkOutcomeCard";
+import WonKpiCard from "./WonKpiCard";
 import { LeadHeadlineCard, LeadMatrixCard, LeadOutcomesCard, LeadsByUserCard, LeadSourceCard, StaleLeadsCard } from "./LeadsCards";
 import ResponseTimeCard from "./ResponseTimeCard";
 import StaleCard from "./StaleCard";
@@ -103,8 +105,8 @@ export default async function ScorecardPage({ searchParams }: { searchParams: Pr
   const staleLeads = computeStaleLeads(leads);
   const leadsBySource = computeSourceReport(leads, "source");
   const leadsByCampaign = computeSourceReport(leads, "campaign");
-  // KPI-row milestone cards, in the owner's order: CA 101, Supervisor Approval, then IAU App Submitted and Accepted
-  // for the selected semester (Spring Session 1 by default, FS2 via the dropdown). FS1 stays tracked in config
+  // KPI-row milestone cards, in the owner's order: CA 101, Supervisor Approval, Enrolled / Won Army; then IAU App Submitted,
+  // Accepted and Enrolled / Won for the selected semester (Spring Session 1 by default, FS2 via the dropdown). FS1 stays tracked in config
   // (kpiMilestones) as a historical group but has no card (round 3).
   const kpiMilestoneRows = [
     ["army_ca101", "army_supervisor_approval"],
@@ -119,6 +121,8 @@ export default async function ScorecardPage({ searchParams }: { searchParams: Pr
     })
     .filter((x): x is NonNullable<typeof x> => x !== null);
   const submissions = computeSubmissions(range, semester);
+  // Enrolled / Won cards (owner request 2026-12-07): the Won Opportunities list (Became Won During Period) filtered to the Army CA pipeline and to the semester's Enrolled Won stage.
+  const wonCards = { army: computeWonCard(range, "army", null), veteran: computeWonCard(range, "veteran", semester) };
   const repCalls = computeRepCalls(range);
   const stale = computeStale(now);
   const responseTimes = computeResponseTimes(range);
@@ -246,7 +250,7 @@ export default async function ScorecardPage({ searchParams }: { searchParams: Pr
           <h1 className="page-title">Primary KPIs Overall</h1>
           <BandHeading s={SECTIONS[0]} />
           {kpiMilestoneRows.map((keys) => (
-            <div key={keys.join("+")} className="kpi-row cols-2">
+            <div key={keys.join("+")} className="kpi-row cols-3">
               {kpiMilestones
                 .filter(({ m }) => keys.includes(m.key))
                 .map(({ m, series }) => (
@@ -261,6 +265,7 @@ export default async function ScorecardPage({ searchParams }: { searchParams: Pr
                     headRight={m.key === semester.submittedKey ? <SemesterPicker options={semesterOptions} active={semester.key} hint={semesterHint} /> : undefined}
                   />
                 ))}
+              <WonKpiCard w={keys.includes("army_ca101") ? wonCards.army : wonCards.veteran} rangeQuery={rangeQuery} rangeLabel={range.label} />
             </div>
           ))}
           <div className="kpi-row cols-1">
