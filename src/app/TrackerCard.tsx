@@ -44,7 +44,7 @@ export default function TrackerCard({ latest }: { latest: { row: TrackerCheckRow
     "Logged, not counted — on the sheet, not in the dashboard for the compared months, with the likely reason worked out from the cache: wrong GHL stage, missing fy27 tag, different owner at the event, date off, logged twice, no stage-entry event on record, no opportunity, or not found in GHL.",
     "Counted, not logged — in the dashboard, not on the rep's tab: not logged, logged on another rep's tab, counted twice by the dashboard (a second semester or program for the same person, or two GHL contact records), or logged with a date too far away.",
     "Reference only — the sheet never changes a dashboard number; every count on this page still comes from the submission ledger. Nothing is written to the sheet or to GHL.",
-    "Alert — once a day at 7:00 PM New York an email lists the mismatches found since the last email; it is skipped when there is nothing new. The log is on the Mapping page.",
+    "Alert — once a day at 7:00 PM New York an email lists the mismatches found since the last email; it is skipped when there is nothing new. The log is under Settings › Mapping.",
   ];
   return (
     <div className="stat kpi reveal" data-kpi="tracker">

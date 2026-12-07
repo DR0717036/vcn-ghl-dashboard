@@ -5,6 +5,11 @@ import "@/styles/tokens.css";
 import "@/styles/base.css";
 import { currentUser } from "@/auth";
 import { invoicesEnabled } from "@/lib/features";
+import { navPagesFor, sidebarStorageKey } from "@/lib/pages";
+import { ME_SECTIONS } from "./me/sections";
+import { SECTIONS } from "./sections";
+import Sidebar from "./Sidebar";
+import SidebarToggle from "./SidebarToggle";
 import UserMenu from "./UserMenu";
 
 // Self-hosted by Next.js at build time: no request to Google Fonts at runtime.
@@ -21,42 +26,49 @@ export const metadata: Metadata = {
   icons: { icon: "/vcn-logo.png" },
 };
 
+/** Applies the remembered "collapsed" choice before the first paint, so the sidebar never flashes open (Sidebar.tsx). */
+function bootScript(storageKey: string): string {
+  return `try{if(localStorage.getItem(${JSON.stringify(storageKey)})==="1")document.documentElement.setAttribute("data-sidebar","collapsed")}catch(e){}`;
+}
+
 export default async function RootLayout({ children }: { children: ReactNode }) {
-  // Signed-out visitors only ever see the login page, so the nav and the
-  // user block are omitted until there is a session.
+  // Signed-out visitors only ever see the login page, so the sidebar and the
+  // user block are omitted until there is a session. The top bar keeps the
+  // brand, the name and Sign out; every page link lives in the sidebar
+  // (owner request 2026-12-07).
   const user = await currentUser();
+  const showInvoices = invoicesEnabled();
+  const repSections = showInvoices ? ME_SECTIONS : ME_SECTIONS.filter((s) => s.id !== "me-invoices");
   return (
-    <html lang="en" className={manrope.variable}>
+    <html lang="en" className={manrope.variable} suppressHydrationWarning>
       <body>
+        {user ? <script dangerouslySetInnerHTML={{ __html: bootScript(sidebarStorageKey(user)) }} /> : null}
         <header className="topbar topbar-sticky">
           <div className="topbar-inner">
+            {user ? <SidebarToggle /> : null}
             <a className="brand" href={user?.role === "rep" ? "/me" : "/"}>
               {/* VCN logo (public/vcn-logo.png), left of the title; Intelagent branding everywhere else. */}
               <img className="brand-logo" src="/vcn-logo.png" alt="Veteran Careers Network" width={44} height={44} />
               <span>VCN Sales Dashboard</span>
             </a>
             <span className="brand-sub">by Intelagent Media</span>
-            {user ? (
-              <nav className="nav">
-                {user.role === "admin" ? (
-                  <>
-                    <a href="/">Scorecard</a>
-                    <a href="/mapping">Mapping</a>
-                    {invoicesEnabled() ? <a href="/invoices">Invoices</a> : null}
-                  </>
-                ) : (
-                  <>
-                    <a href="/me">My dashboard</a>
-                    {invoicesEnabled() ? <a href="/invoices">My invoices</a> : null}
-                  </>
-                )}
-              </nav>
-            ) : null}
             {user ? <UserMenu user={user} /> : null}
           </div>
         </header>
-        <main>{children}</main>
-        <footer className="foot">Read-only view of Go High Level. This dashboard never changes CRM data.</footer>
+        {user ? (
+          <div className="shell">
+            <Sidebar pages={navPagesFor(user)} dashboardHref={user.role === "rep" ? "/me" : "/"} dashboardSections={user.role === "rep" ? repSections : SECTIONS} repSections={repSections} storageKey={sidebarStorageKey(user)} />
+            <div className="shell-main">
+              <main>{children}</main>
+              <footer className="foot">Read-only view of Go High Level. This dashboard never changes CRM data.</footer>
+            </div>
+          </div>
+        ) : (
+          <>
+            <main>{children}</main>
+            <footer className="foot">Read-only view of Go High Level. This dashboard never changes CRM data.</footer>
+          </>
+        )}
       </body>
     </html>
   );

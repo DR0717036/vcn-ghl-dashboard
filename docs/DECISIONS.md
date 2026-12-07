@@ -1622,3 +1622,37 @@ the build brief. Newest at the bottom. Each entry has the date it was decided.
     card. /api/admin/reconcile reports these checks (won) and
     tests/reconcile.test.mjs fails on any difference, also checking the
     rendered admin page. Nothing is written to GHL.
+
+98. **Left sidebar replaces the dock; pages and per-page access (owner
+    request 2026-12-07).** Every signed-in view has a persistent left sidebar
+    (src/app/Sidebar.tsx) in the design system: dark navy, Manrope, a yellow
+    marker beside the active entry, the animated tiles from SectionIcon.tsx
+    (six new page tiles alongside the seven section tiles). Admin entries:
+    Dashboard, Marketing, Training, Ask AI, Invoices (only while
+    INVOICES_ENABLED is on), Settings. Rep entries: Dashboard (/me),
+    Training, Invoices (same switch). Dashboard expands to the sections of
+    the page being looked at (the scorecard's seven bands, or the rep page's
+    bands); on the dashboard a click scrolls to the band and the band in
+    view is highlighted while scrolling; from any other page the sections
+    link back to the dashboard's anchors. The sidebar collapses to an icon
+    rail (hover shows a label, or the sections as a flyout under Dashboard);
+    the choice is kept in localStorage under a key per account and applied
+    before the first paint by an inline script in the layout. On phones
+    (900px and narrower) it is a slide-over opened from a menu button in the
+    top bar. The top bar keeps the brand, the sync status and date range
+    stay in the sticky control bar; the old Scorecard / Mapping / Invoices
+    header links are gone; name and Sign out stay. Marketing ("Coming
+    soon"), Training and Ask AI are placeholder pages with no data. Settings
+    is a tabbed page: Mapping (the former /mapping page, unchanged; /mapping
+    redirects there, so emailed links keep working) and Access (read-only
+    view of who may open which page). Access is config/pages.json
+    (src/lib/pages.ts): per page, the roles that may open it and extra
+    sign-in addresses, read on every request with a modification-time check
+    so the owner can grant a rep a page (e.g. Ask AI) without code. Admins
+    always see everything. A rep who may not open a page gets a 404 from
+    src/proxy.ts (rewritten to a path no page answers, so Next renders
+    src/app/not-found.tsx) and again from the page's own requirePage guard;
+    the entry is also left out of their sidebar. tests/rep-views.test.mjs
+    checks, for the admin and every rep who can sign in, which entries the
+    sidebar shows and which pages answer 200 or 404, driven by the same
+    config file. Nothing here reads or writes GHL.

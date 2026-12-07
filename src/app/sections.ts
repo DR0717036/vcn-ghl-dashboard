@@ -1,8 +1,9 @@
-// The six scorecard sections: ids for the band anchors, names, one-line
+// The seven scorecard sections: ids for the band anchors, names, one-line
 // descriptions, and the icon each one uses (SectionIcon.tsx). Shared by the
-// band headings and the slide-in side navigation.
+// band headings and the sidebar's Dashboard entry, which expands to them.
 
-export type SectionIconName = "submissions" | "activity" | "conversations" | "appointments" | "leads" | "won" | "reps";
+/** Section tiles (the seven bands and the rep page) plus the sidebar's page tiles. */
+export type SectionIconName = "submissions" | "activity" | "conversations" | "appointments" | "leads" | "won" | "reps" | "dashboard" | "marketing" | "training" | "askai" | "invoices" | "settings";
 
 export interface Section {
   id: string;

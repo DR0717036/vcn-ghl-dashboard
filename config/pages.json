@@ -1,0 +1,11 @@
+{
+  "_comment": "Who may open each page of the dashboard (owner request 2026-12-07, with the left sidebar). Admins (config/users.json) always see every page; this file decides what a sales rep may open. For each page: roles = the roles that may open it ('admin', 'rep'); emails = extra sign-in addresses (from config/sales-reps.json, signInEmail) that may open it even when their role may not. To let one rep use Ask AI, add their sign-in address under askAi.emails; to open a page to every rep, add 'rep' to its roles. A page a rep may not open answers 404 (not found) for them and is left out of their sidebar. Read on every request, no restart needed; addresses match ignoring upper/lower case. The invoices page also needs INVOICES_ENABLED=true on the host (see .env.example). Dashboard is every signed-in user's own home: admins get the scorecard at /, reps their page at /me.",
+  "pages": {
+    "dashboard": { "roles": ["admin", "rep"], "emails": [] },
+    "marketing": { "roles": ["admin"], "emails": [] },
+    "training": { "roles": ["admin", "rep"], "emails": [] },
+    "askAi": { "roles": ["admin"], "emails": [] },
+    "invoices": { "roles": ["admin", "rep"], "emails": [] },
+    "settings": { "roles": ["admin"], "emails": [] }
+  }
+}

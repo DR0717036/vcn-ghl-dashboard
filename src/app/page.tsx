@@ -46,7 +46,6 @@ import { InboundChannelCard, KeywordCard, ReplyRateCard } from "./MessagingCards
 import Reveal from "./Reveal";
 import BandHeading from "./BandHeading";
 import Motion from "./Motion";
-import Dock from "./Dock";
 import { SECTIONS } from "./sections";
 import SubmissionsCard from "./SubmissionsCard";
 import BountiesCard from "./BountiesCard";
@@ -197,7 +196,6 @@ export default async function ScorecardPage({ searchParams }: { searchParams: Pr
     <>
       <Reveal />
       <Motion />
-      <Dock />
       <ControlBar>
         <div className="control-sync">
           <span>
@@ -206,14 +204,14 @@ export default async function ScorecardPage({ searchParams }: { searchParams: Pr
           {lastRun && lastRun.ok === 0 ? (
             <span>
               <span className="pill pill-warn">last attempt partial</span>{" "}
-              <span title={lastRun.summary ?? undefined}>{explainSyncSummary(lastRun.summary)} Details on the Mapping page.</span>
+              <span title={lastRun.summary ?? undefined}>{explainSyncSummary(lastRun.summary)} Details under Settings › Mapping.</span>
             </span>
           ) : null}
           {lastRun && lastRun.ok === null ? (
             runningTooLong(lastRun.started_at, lastRun.ok) ? (
               <span>
                 <span className="pill pill-warn">sync running over 30 min</span>{" "}
-                <span title="A run normally finishes in a few minutes and self-stops at 20. Still running past 30 minutes means the server is wedged; it clears on the next deploy or within the hour. See the Mapping page.">taking longer than expected</span>
+                <span title="A run normally finishes in a few minutes and self-stops at 20. Still running past 30 minutes means the server is wedged; it clears on the next deploy or within the hour. See Settings › Mapping.">taking longer than expected</span>
               </span>
             ) : (
               <span className="pill pill-info">sync running</span>
@@ -221,7 +219,7 @@ export default async function ScorecardPage({ searchParams }: { searchParams: Pr
           ) : null}
           {diskWarning ? (
             <span>
-              <span className="pill pill-warn">low disk space</span> <span title={diskWarning}>see mapping page</span>
+              <span className="pill pill-warn">low disk space</span> <span title={diskWarning}>see Settings › Mapping</span>
             </span>
           ) : null}
           <span>

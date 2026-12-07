@@ -2,7 +2,7 @@
 // signing in. A rep only ever gets their own figures; an admin opens the
 // same page for any rep with ?as=<GHL user id> ("View as rep" on the Rep
 // Performance section). Same design system as the scorecard: sticky control
-// bar, alternating bands, dock. Every number comes from the functions the
+// bar, alternating bands, sidebar sections. Every number comes from the functions the
 // team scorecard uses, filtered to this rep. Reads the local cache only.
 // Section order (owner requests 2026-11-24, rounds 4 and 5): My overview, My
 // submissions, My pace, My activity, My appointments, My pipeline, Team
@@ -28,7 +28,6 @@ import { CORE_SYNC_KIND } from "@/lib/sync/core";
 import { explainSyncSummary, runningTooLong } from "@/lib/syncStatus";
 import BandHeading from "../BandHeading";
 import ControlBar from "../ControlBar";
-import Dock from "../Dock";
 import Motion from "../Motion";
 import RangePicker from "../RangePicker";
 import Reveal from "../Reveal";
@@ -94,7 +93,6 @@ export default async function MePage({ searchParams }: { searchParams: Promise<S
     <>
       <Reveal />
       <Motion />
-      <Dock sections={sections} />
       <ControlBar>
         <div className="control-sync">
           <span>

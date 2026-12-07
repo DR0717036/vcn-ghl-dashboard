@@ -52,7 +52,7 @@ Two schedules live in `config/weekly-report.json`: the Sunday report
 variables exist (`/api/admin/weekly-report`, signed in as the owner), and
 `/api/admin/weekly-report?action=check` confirms on the host, without sending
 anything, that Gmail accepts the credentials, the Anthropic key answers, both
-schedules and their next send times, and the once-per-week guard. The Mapping
+schedules and their next send times, and the once-per-week guard. The Settings › Mapping
 page shows the same schedules and the send log.
 
 ## First deploy, step by step
@@ -80,11 +80,11 @@ page shows the same schedules and the send log.
 
 ## Checking on it later
 
-- The Mapping page shows the automatic sync runs, cache size, free disk, and
+- Settings › Mapping shows the automatic sync runs, cache size, free disk, and
   the integrity check of the cache file.
 - Render → the service → Logs shows `[sync]` lines for every phase and the
   plain-English reason for any failed phase.
-- The disk is 5 GB; the Mapping page warns when free space runs low.
+- The disk is 5 GB; Settings › Mapping warns when free space runs low.
 
 ## Verified locally before the move (2026-10-22)
 

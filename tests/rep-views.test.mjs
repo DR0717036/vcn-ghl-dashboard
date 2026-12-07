@@ -135,6 +135,55 @@ describe("detector sanity (admin views still show Opportunity Value)", () => {
   });
 });
 
+// Sidebar pages and who may open them (owner request 2026-12-07): config/pages.json decides what a rep sees and may open.
+const PAGE_PATHS = { dashboard: "/me", marketing: "/marketing", training: "/training", askAi: "/ask-ai", invoices: "/invoices", settings: "/settings" };
+const pagesConfig = readJson("config/pages.json").pages ?? {};
+const repMayOpen = (key, rep) => {
+  if (key === "invoices" && !INVOICES_ON) return false;
+  if (key === "dashboard") return true;
+  const p = pagesConfig[key] ?? {};
+  return (p.roles ?? []).includes("rep") || (p.emails ?? []).map((e) => e.toLowerCase()).includes(rep.signInEmail.toLowerCase());
+};
+
+describe("sidebar pages and access (config/pages.json)", () => {
+  test("admin: every page answers, /mapping goes to Settings, the top bar has no page links", async () => {
+    for (const p of ["/", "/marketing", "/training", "/ask-ai", "/settings", "/settings?tab=access"]) {
+      const r = await get(p, admin);
+      assert.equal(r.status, 200, `${p} answered ${r.status} for an admin`);
+    }
+    const m = await get("/mapping", admin);
+    assert.ok(m.status === 307 || m.status === 308, `/mapping answered ${m.status}, expected a redirect to /settings`);
+    const home = await get("/", admin);
+    assert.ok(!/class="nav"/.test(home.text) && !/>Scorecard</.test(home.text), "the top bar still has the old Scorecard / Mapping / Invoices links");
+    assert.ok(/class="sidebar"/.test(home.text), "the admin page has no sidebar");
+    for (const href of ["/marketing", "/training", "/ask-ai", "/settings"]) assert.ok(home.text.includes(`href="${href}"`), `the admin sidebar lacks ${href}`);
+    assert.equal(home.text.includes('href="/invoices"'), INVOICES_ON, "the Invoices entry does not follow INVOICES_ENABLED");
+    assert.ok(!home.text.includes('href="/mapping"'), "the admin sidebar still links to /mapping");
+    assert.equal((await get("/no-such-page", admin)).status, 404);
+  });
+  for (const rep of signInReps) {
+    test(`rep ${rep.name}: sees and opens only the pages the config grants; the rest answer 404`, async () => {
+      const cookie = await cookieFor(rep.signInEmail);
+      const me = await get("/me", cookie);
+      assert.equal(me.status, 200, `/me answered ${me.status}`);
+      assert.ok(/class="sidebar"/.test(me.text), "the rep page has no sidebar");
+      assert.ok(!me.text.includes('href="/mapping"'), "the rep sidebar links to /mapping");
+      for (const [key, path] of Object.entries(PAGE_PATHS)) {
+        const allowed = repMayOpen(key, rep);
+        assert.equal(me.text.includes(`href="${path}"`), allowed, `the rep sidebar ${allowed ? "lacks" : "shows"} ${path}`);
+        const r = await get(path, cookie);
+        if (allowed) assert.equal(r.status, 200, `${path} answered ${r.status} for a rep who may open it`);
+        else {
+          assert.equal(r.status, 404, `${path} answered ${r.status} for a rep, expected 404`);
+          assert.ok(/Page not found/.test(r.text), `${path}: a rep did not get the 404 page`);
+        }
+      }
+      assert.equal((await get("/mapping", cookie)).status, repMayOpen("settings", rep) ? 307 : 404, "/mapping for a rep");
+      assert.equal((await get("/", cookie)).status, 307, "/ should send a rep to /me");
+    });
+  }
+});
+
 for (const rep of allReps) {
   describe(`admin viewing as ${rep.name}`, () => {
     const as = `as=${encodeURIComponent(rep.userId)}`;
