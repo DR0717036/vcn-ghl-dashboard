@@ -1656,3 +1656,17 @@ the build brief. Newest at the bottom. Each entry has the date it was decided.
     checks, for the admin and every rep who can sign in, which entries the
     sidebar shows and which pages answer 200 or 404, driven by the same
     config file. Nothing here reads or writes GHL.
+
+99. **Next.js security upgrade 16.4.0 → 16.5.1 (owner approval 2026-12-08).**
+    Both `next build` and `next dev` had started stopping once with a
+    notice that 16.4.0 was affected by a published security advisory. With
+    the owner's go-ahead the upgrade ran in the current checkout: only
+    package.json / package-lock.json moved (no code or dependency changes
+    beyond Next itself; npm audit reports 0 vulnerabilities), and
+    next.config.ts gained `experimental.agentUpgrade: "security"`, the
+    setting the upgrade flow asks for so future security patches arrive the
+    same way (it also makes `next dev` keep a short upgrade-reminders block
+    in AGENTS.md). Verified before pushing: clean production build with no
+    warnings, typecheck, the 410-test suite against the dev server, and the
+    admin / rep route matrix (200 / 404 / redirects, sidebar entries) on a
+    local production build on port 3100. Nothing here touches GHL.
