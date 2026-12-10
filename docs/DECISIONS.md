@@ -1737,3 +1737,21 @@ the build brief. Newest at the bottom. Each entry has the date it was decided.
     now also checks that the page's team quota is the sum of its per-rep
     quota hooks (a manager's 0 included) and equals the function's. Nothing
     here touches GHL.
+
+102. **Team pace chart: one straight yellow goal line at the current goal
+    (owner request 2026-12-10).** The comparison chart no longer steps the
+    dashed goal line period by period. It draws one straight dashed line in
+    the dashboard yellow (`--accent-yellow`) across the whole chart at the
+    team's current goal — the goal of the period in progress (26 a week on
+    Week over week, this month's 104 quota on Month over month and Year
+    over year), or of the latest period with a drawable goal when none is in
+    progress — and the chart's scale follows that line rather than the old
+    per-period goals. The label ("team weekly goal 26") is a small tag with
+    a dark navy backing and yellow text just above the line at the right
+    edge, drawn last so nothing runs through the text; if the rightmost
+    bar's total would sit under it, the tag moves up above that number. The
+    legend swatch is the same yellow dash. History is unchanged: each bar's
+    tooltip and drilldown still give the goal that period was judged by
+    (the rates in force at its end), so earlier weeks still read 33 in the
+    tooltip while the line shows 26. The rendered page carries the drawn
+    goal as `data-team-goal-line`. Nothing here touches GHL.

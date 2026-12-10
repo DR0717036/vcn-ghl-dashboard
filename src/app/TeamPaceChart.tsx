@@ -4,8 +4,10 @@
 // between Week over week, Month over month and Year over year; each bar is
 // one period's combined submissions stacked Army (CA 101, bottom) / Veteran
 // (IAU App, top) with the total above, a smooth curve across the bar tops
-// (time series only), a dashed stepped goal line (the team goal for each
-// period), a change pill against the comparable prior period, a hover
+// (time series only), one straight dashed yellow goal line at the team's
+// current goal (the goal of the period in progress, drawn across the whole
+// chart; each bar's tooltip still gives the goal that period was judged by),
+// a change pill against the comparable prior period, a hover
 // tooltip, and a click-through to the drilldown listing that period's
 // submissions with the credited rep. Same look as the rep weekly chart
 // (src/app/me/WeekChart.tsx), same modal as every admin drilldown.
@@ -83,26 +85,42 @@ export default function TeamPaceChart({ views }: { views: PaceView[] }) {
   const barW = Math.min(72, slot * 0.58);
   const unitOf = (i: number) => i + (view.breakAfter !== undefined && i > view.breakAfter ? BREAK : 0);
   const cxOf = (i: number) => PAD.l + slot * (unitOf(i) + 0.5);
-  const max = Math.max(1, ...periods.map((p) => (p.goalOffChart ? 0 : (p.goal ?? 0))), ...periods.map((p) => p.combined ?? 0));
+  // One straight goal line at the current goal (owner request 2026-12-10): the goal of the period in
+  // progress, or of the latest period with a drawable goal when none is in progress. Earlier periods'
+  // own goals stay in the tooltips and the drilldown, not on the line.
+  const lineGoal = (p: PacePeriod | null | undefined): number | null => (p && p.goal !== null && !p.goalOffChart ? p.goal : null);
+  const currentGoalIdx = (() => {
+    const cur = periods.findIndex((p) => p.current && lineGoal(p) !== null);
+    return cur >= 0 ? cur : periods.map((p) => lineGoal(p) !== null).lastIndexOf(true);
+  })();
+  const goalValue = currentGoalIdx >= 0 ? lineGoal(periods[currentGoalIdx]) : null;
+  const max = Math.max(1, goalValue ?? 0, ...periods.map((p) => p.combined ?? 0));
   const base = H - PAD.b;
   const y = (v: number) => PAD.t + (base - PAD.t) * (1 - v / max);
   const avail = periods.map((p, i) => ({ p, i })).filter((x) => x.p.combined !== null);
   const trend = view.trend && avail.length > 1 ? smoothPath(avail.map(({ p, i }) => ({ x: cxOf(i), y: y(p.combined as number) }))) : "";
-  // Dashed stepped goal: one horizontal run per period that has a goal, joined vertically at the slot boundaries.
-  let goalPath = "";
-  const lineGoal = (p: PacePeriod | null | undefined): number | null => (p && p.goal !== null && !p.goalOffChart ? p.goal : null);
-  periods.forEach((p, i) => {
-    if (lineGoal(p) === null) return;
-    const left = PAD.l + slot * unitOf(i);
-    const right = left + slot;
-    const prev = i > 0 ? periods[i - 1] : null;
-    const joined = lineGoal(prev) !== null && !(view.breakAfter !== undefined && i === view.breakAfter + 1);
-    const gy = y(p.goal as number).toFixed(1);
-    goalPath += joined ? ` V${gy} H${right.toFixed(1)}` : ` M${left.toFixed(1)},${gy} H${right.toFixed(1)}`;
-  });
-  const lastGoalIdx = periods.map((p) => lineGoal(p) !== null).lastIndexOf(true);
-  const lastGoal = lastGoalIdx >= 0 ? lineGoal(periods[lastGoalIdx]) : null;
-  const lastGoalX = lastGoalIdx >= 0 ? PAD.l + slot * (unitOf(lastGoalIdx) + 1) : W - PAD.r;
+  // The goal label: a small dark tag just above the line at the right edge (text in the accent yellow),
+  // drawn last so nothing runs through the text. If the rightmost bar's total would sit under the tag,
+  // the tag moves up above that number so the number stays readable.
+  const goalY = goalValue === null ? null : y(goalValue);
+  const goalText = goalValue === null ? "" : `${view.goalLabel} ${n(Math.round(goalValue))}`;
+  const TAG_H = 22;
+  const tagW = goalText.length * 7.6 + 16;
+  const tagX = W - PAD.r - tagW;
+  const tagRect = (() => {
+    if (goalY === null) return null;
+    let bottom = goalY - 4;
+    periods.forEach((p, i) => {
+      if (p.combined === null) return;
+      const cx = cxOf(i);
+      if (cx + barW / 2 < tagX) return;
+      const valueTop = y(p.combined) - 8 - 14; // the total above the bar: baseline minus the font size
+      const valueBottom = y(p.combined) - 4;
+      if (bottom > valueTop && bottom - TAG_H < valueBottom) bottom = valueTop - 2;
+    });
+    const top = Math.max(2, bottom - TAG_H);
+    return { x: tagX, y: top, w: tagW, h: TAG_H };
+  })();
   const hotP = hot === null ? null : periods[hot];
   const aria = `${view.title}: ${periods.map((p) => `${p.label}: ${p.combined === null ? "unavailable" : `${n(p.combined)} (Army ${n(p.army)}, Veteran ${n(p.veteran)})`}`).join("; ")}`;
 
@@ -145,12 +163,7 @@ export default function TeamPaceChart({ views }: { views: PaceView[] }) {
             </pattern>
           </defs>
           <line x1={PAD.l} x2={W - PAD.r} y1={base} y2={base} className="me-weekchart-axis" />
-          {goalPath ? <path d={goalPath.trim()} className="me-weekchart-goal tp-goal" /> : null}
-          {lastGoal !== null ? (
-            <text x={lastGoalX} y={y(lastGoal) - 6} textAnchor="end" className="me-weekchart-goal-label">
-              {view.goalLabel} {n(Math.round(lastGoal))}
-            </text>
-          ) : null}
+          {goalY !== null ? <line x1={PAD.l} x2={W - PAD.r} y1={goalY} y2={goalY} className="tp-goal" data-team-goal-line={goalValue ?? undefined} /> : null}
           {periods.map((p, i) => {
             const cx = cxOf(i);
             const x = cx - barW / 2;
@@ -218,6 +231,14 @@ export default function TeamPaceChart({ views }: { views: PaceView[] }) {
           })}
           {trend ? <path d={trend} className="me-weekchart-trend" /> : null}
           {view.trend ? avail.map(({ p, i }) => <circle key={`dot-${p.key}`} cx={cxOf(i)} cy={y(p.combined as number)} r={4} className="me-weekchart-dot" />) : null}
+          {tagRect ? (
+            <g className="tp-goal-tag" aria-hidden="true">
+              <rect x={tagRect.x} y={tagRect.y} width={tagRect.w} height={tagRect.h} rx={5} className="tp-goal-tag-bg" />
+              <text x={W - PAD.r - 8} y={tagRect.y + TAG_H - 7} textAnchor="end" className="tp-goal-label">
+                {goalText}
+              </text>
+            </g>
+          ) : null}
         </svg>
         {hotP && hot !== null ? (
           <div className="me-weektip" style={{ left: `${(cxOf(hot) / W) * 100}%`, top: `${(y(hotP.combined ?? 0) / H) * 100}%` }} role="tooltip">

@@ -6802,7 +6802,7 @@ tr:hover .lb-viewas,
 .tp-swatch-goal {
   width: 16px !important;
   height: 0 !important;
-  border-top: 2px dashed var(--text-secondary);
+  border-top: 2px dashed var(--accent-yellow);
   border-radius: 0 !important;
   background: transparent !important;
 }
@@ -6861,8 +6861,29 @@ tr:hover .lb-viewas,
   }
 }
 
+/* The team goal line: one straight dashed line in the dashboard yellow at the current goal,
+   with a small dark tag just above it at the right edge (owner request 2026-12-10). The tag
+   keeps its dark navy and yellow in both themes so the yellow text always has contrast. */
 .tp-goal {
   fill: none;
+  stroke: var(--accent-yellow);
+  stroke-width: 2;
+  stroke-dasharray: 7 5;
+  stroke-linecap: round;
+}
+
+.tp-goal-tag-bg {
+  fill: #0b1b31;
+  stroke: rgba(255, 213, 31, 0.45);
+  stroke-width: 1;
+}
+
+.tp-goal-label {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 700;
+  fill: #ffd51f;
+  letter-spacing: 0.01em;
 }
 
 @media (max-width: 640px) {
