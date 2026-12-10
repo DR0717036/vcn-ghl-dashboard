@@ -101,7 +101,7 @@ export function narrativeInput(d: WeeklyReportData): Record<string, unknown> {
       won: String(r.won),
     })),
     topPerformer: d.topPerformer?.name ?? "none",
-    repsAtOrAboveGoal: `${d.reps.filter((r) => r.attainment !== null && r.attainment >= 1).length} of ${d.reps.length}`,
+    repsAtOrAboveGoal: `${d.reps.filter((r) => r.attainment !== null && r.attainment >= 1).length} of ${d.reps.filter((r) => r.combinedGoal !== null && r.combinedGoal > 0).length} with a weekly goal${d.reps.some((r) => r.combinedGoal === null) ? ` (${d.reps.filter((r) => r.combinedGoal === null).map((r) => r.name).join(", ")}: manager, no submissions goal or quota)` : ""}`,
     biggestImprover: d.biggestImprover ? `${d.biggestImprover.rep.name} (+${d.biggestImprover.delta} submissions vs last week)` : "none",
     monthToDate: {
       month: d.pace.monthLabel,
@@ -109,7 +109,7 @@ export function narrativeInput(d: WeeklyReportData): Record<string, unknown> {
       workingDaysRemaining: String(d.pace.workingDaysRemaining),
       workingDaysTotal: String(d.pace.workingDaysTotal),
       team: { submissions: String(d.pace.team.mtd), quota: String(d.pace.team.quota), projectedMonthEnd: d.pace.team.projected === null ? "unavailable" : String(d.pace.team.projected), neededPerWorkingDay: d.pace.team.neededPerDay === null ? "unavailable" : d.pace.team.neededPerDay.toFixed(1) },
-      reps: d.pace.reps.map((r) => ({ name: r.name, submissions: String(r.mtd), quota: String(r.quota), quotaPct: pct(r.quotaPct), projectedMonthEnd: r.projected === null ? "unavailable" : String(r.projected), neededPerWorkingDay: r.neededPerDay === null ? "unavailable" : r.neededPerDay.toFixed(1) })),
+      reps: d.pace.reps.map((r) => ({ name: r.name, submissions: String(r.mtd), quota: r.quota > 0 ? String(r.quota) : r.manager ? "none (manager)" : "none", quotaPct: pct(r.quotaPct), projectedMonthEnd: r.projected === null ? "unavailable" : String(r.projected), neededPerWorkingDay: r.neededPerDay === null ? "unavailable" : r.neededPerDay.toFixed(1) })),
       estimatedCommissionToDate: fmtValue("usd", d.pace.commissionMtd),
     },
     funnel: d.funnel.steps.map((s) => ({ step: s.label, thisWeek: s.cur === null ? "unavailable" : String(s.cur), lastWeek: s.prev === null ? "unavailable" : String(s.prev) })),

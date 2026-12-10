@@ -18,6 +18,7 @@ import { computeMySubmissions, repWonIn } from "@/lib/me/submissions";
 import { coverage } from "@/lib/metrics";
 import { activeReps } from "@/lib/reps";
 import { computeSubmissions } from "@/lib/submissions";
+import { computeTeamPace, type PacePeriod } from "@/lib/teamPace";
 import { computeWonCard, semesterWonStage, type WonCardResult } from "@/lib/wonCards";
 import { computeCurrentPrograms, computeHeadline, wonOpps } from "@/lib/wonRow";
 import type { Rep } from "@/lib/reps";
@@ -63,6 +64,22 @@ export interface WonCheck {
   diffs: string[];
 }
 
+/** The admin Team pace card against the Program Submissions table and its own bars (owner request 2026-12-09). Computed for This Month and This Week. */
+export interface TeamPaceCheck {
+  /** The card headline (month to date) and the table's Team total for This Month. */
+  mtd: number | null;
+  tableTotal: number | null;
+  /** The card's team quota and the sum of the table's Monthly quota cells. */
+  quota: number;
+  quotaSum: number;
+  reps: { userId: string; name: string; card: number; table: number; quotaCard: number; quotaTable: number }[];
+  /** The bar for the period in progress in the matching series (the week bar for This Week, the month bar for This Month) against the table total for the range; from/to is its drilldown query. */
+  bar: { view: string; label: string; count: number | null; table: number | null; from: string; to: string } | null;
+  /** Bars whose Army + Veteran split or per-user counts do not add up to the bar. */
+  barsChecked: number;
+  diffs: string[];
+}
+
 export interface ReconcileReport {
   range: ReconcileRange;
   label: string;
@@ -71,7 +88,55 @@ export interface ReconcileReport {
   rows: ReconcileRow[];
   /** The Enrolled / Won · Army card and one check per configured semester's Enrolled / Won card. */
   won: WonCheck[];
+  /** This Month and This Week only; null for the other ranges. */
+  teamPace: TeamPaceCheck | null;
   allMatch: boolean;
+}
+
+function teamPaceCheck(key: ReconcileRange, now: Date, commission: ReturnType<typeof computeCommission>, tableTotal: number | null, rows: { userId: string | null; total: number }[], roster: Rep[]): TeamPaceCheck {
+  const pace = computeTeamPace(now, commission);
+  const diffs: string[] = [];
+  const isMonth = key === "this_month";
+  const monthRows = isMonth ? rows : computeSubmissions(resolveRange("this_month", now), "all").rows;
+  const reps = roster.map((rep) => {
+    const card = pace.reps.find((r) => r.userId === rep.userId);
+    const table = monthRows.find((r) => r.userId === rep.userId)?.total ?? 0;
+    const c = commission.reps[rep.userId];
+    const out = { userId: rep.userId, name: rep.name, card: card?.mtd ?? 0, table, quotaCard: card?.quota ?? 0, quotaTable: c?.monthlyQuota ?? 0 };
+    if (!card) diffs.push(`${rep.name}: no bar on the card`);
+    if (out.card !== out.table) diffs.push(`${rep.name}: card bar ${out.card} · table ${out.table}`);
+    if (out.quotaCard !== out.quotaTable) diffs.push(`${rep.name}: card quota ${out.quotaCard} · table quota ${out.quotaTable}`);
+    return out;
+  });
+  const quotaSum = reps.reduce((s, r) => s + r.quotaTable, 0);
+  if (pace.quota !== quotaSum) diffs.push(`team quota ${pace.quota} · sum of the table's quotas ${quotaSum}`);
+  const monthTotal = isMonth ? tableTotal : (computeSubmissions(resolveRange("this_month", now), "all").value ?? null);
+  if (pace.mtd !== monthTotal) diffs.push(`month to date ${show(pace.mtd)} · table Team total ${show(monthTotal)}`);
+  if (pace.mtd !== null && pace.army + pace.veteran !== pace.mtd) diffs.push(`Army ${pace.army} + Veteran ${pace.veteran} ≠ month to date ${pace.mtd}`);
+  const repSum = reps.reduce((s, r) => s + r.card, 0) + pace.others;
+  if (pace.mtd !== null && repSum !== pace.mtd) diffs.push(`rep bars ${repSum - pace.others} + non-reps ${pace.others} = ${repSum} · month to date ${pace.mtd}`);
+  // Every bar: the split and the per-user counts add up to the bar.
+  let barsChecked = 0;
+  for (const v of pace.views) {
+    for (const p of v.periods) {
+      if (p.combined === null) continue;
+      barsChecked += 1;
+      if (p.army + p.veteran !== p.combined) diffs.push(`${v.title} · ${p.label}: Army ${p.army} + Veteran ${p.veteran} ≠ ${p.combined}`);
+      const byRep = p.byRep.reduce((s, r) => s + r.count, 0);
+      if (byRep !== p.combined) diffs.push(`${v.title} · ${p.label}: per-user counts ${byRep} ≠ ${p.combined}`);
+    }
+  }
+  // The bar for the period in progress equals the table total for the same range (This Week: the last week bar; This Month: the last month bar and the year-over-year month bar).
+  const view = pace.views.find((v) => v.key === (isMonth ? "mom" : "wow"));
+  const cur: PacePeriod | undefined = view?.periods[view.periods.length - 1];
+  const bar = cur ? { view: view!.title, label: cur.label, count: cur.combined, table: tableTotal, from: cur.from, to: cur.to } : null;
+  if (!cur) diffs.push("no bar for the period in progress");
+  else if (cur.combined !== tableTotal) diffs.push(`${view!.title} · ${cur.label}: bar ${show(cur.combined)} · table Team total ${show(tableTotal)}`);
+  if (isMonth) {
+    const yoy = pace.views.find((v) => v.key === "yoy")?.periods[1];
+    if (yoy && yoy.combined !== tableTotal) diffs.push(`Year over year · ${yoy.label}: bar ${show(yoy.combined)} · table Team total ${show(tableTotal)}`);
+  }
+  return { mtd: pace.mtd, tableTotal: monthTotal, quota: pace.quota, quotaSum, reps, bar, barsChecked, diffs };
 }
 
 function wonChecks(range: DateRange, roster: Rep[]): WonCheck[] {
@@ -202,5 +267,6 @@ export function reconcile(key: ReconcileRange, now: Date = new Date()): Reconcil
   });
 
   const won = wonChecks(range, roster);
-  return { range: key, label: range.label, asOf: coverage().lastCoreSyncOkAt ?? null, rows, won, allMatch: rows.every((r) => r.diffs.length === 0) && won.every((w) => w.diffs.length === 0) };
+  const teamPace = isMonth || isWeek ? teamPaceCheck(key, now, commission, subs.value, subs.rows, roster) : null;
+  return { range: key, label: range.label, asOf: coverage().lastCoreSyncOkAt ?? null, rows, won, teamPace, allMatch: rows.every((r) => r.diffs.length === 0) && won.every((w) => w.diffs.length === 0) && (teamPace?.diffs.length ?? 0) === 0 };
 }

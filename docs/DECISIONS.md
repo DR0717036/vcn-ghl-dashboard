@@ -1670,3 +1670,70 @@ the build brief. Newest at the bottom. Each entry has the date it was decided.
     warnings, typecheck, the 410-test suite against the dev server, and the
     admin / rep route matrix (200 / 404 / redirects, sidebar entries) on a
     local production build on port 3100. Nothing here touches GHL.
+
+100. **Team pace card in the admin Submissions section (owner request
+    2026-12-09).** The rep My pace card scaled up to the team, placed right
+    after Program Submissions (combined): month-to-date combined submissions
+    against the team quota (the sum of the roster reps' monthly quotas,
+    pro-rated for joiners and leavers exactly as the table's Monthly quota
+    column), the blue goal bar with the even-pace mark, projected month-end,
+    needed per working day, working days left, the Army / Veteran split, and
+    one mini bar per rep (each rep's own My pace figures and even-pace mark).
+    Below it a comparison chart with a toggle: Week over week (the last 12
+    completed Monday-to-Sunday weeks plus the week in progress, dashed line =
+    the team's weekly goal per week), Month over month (last 12 months plus
+    this month, dashed line = the team quota per month), Year over year
+    (this month vs the same calendar days last year, and year to date vs the
+    same days last year; the summed year-to-date quota is given in the
+    tooltip rather than drawn so it does not dwarf the bars). Bars are
+    stacked Army (CA 101 submitted) / Veteran (IAU App Submitted, every
+    semester) with the combined total above, a smooth curve across the bar
+    tops, a hover tooltip, a change pill against the same elapsed portion of
+    the prior period (the dashboard's comparison rule), and a click-through
+    drilldown (GET /api/drilldown?kind=teamSubs, custom range) listing that
+    period's submissions with the credited rep and per-user facts that add
+    up to the bar. Periods that start before milestone tracking began are
+    hatched and labelled partial; periods before the history window show
+    n/a; a change pill whose comparison period predates full tracking says
+    "comparison unavailable" rather than compare against a partial count.
+    Everything is the submission ledger (src/lib/teamPace.ts →
+    submissionLedger): /api/admin/reconcile now carries a teamPace check and
+    tests/reconcile.test.mjs fails when the headline differs from the
+    table's Team total, a rep bar from the rep's row, the team quota from the
+    summed quota cells, a bar's Army + Veteran or per-user counts from its
+    total, the bar for the period in progress from the table total, the
+    drilldown row count from the bar, or the rendered page's data-* hooks
+    from the functions. The monotone curve helper moved to
+    src/app/charts/smooth.ts, shared with the rep weekly chart. Nothing here
+    reads or writes GHL beyond the drilldown's existing read-only contact
+    detail lookups.
+
+101. **Rep goals and quotas revised; Anthony N. becomes manager; settings
+    are dated so history keeps its goals (owner decision 2026-12-10).**
+    Jorge A., William Bobier, Michael Nieves and Miguel Torres stay at 5
+    submissions per week and a 20 monthly quota; Johnny M and Sam R. are 3
+    per week and 12 per month (Johnny down from 5 / 20); Anthony N. is a
+    manager with no submissions goal and no monthly quota. The team weekly
+    goal and monthly quota derive from these as before (5+5+5+5+3+3 = 26
+    per week, 104 per month). A manager's submissions still count on the
+    leaderboard, in Team pace (per-rep list and team total), Rep Performance
+    and both reports, but the rep shows "no goal" / "no quota" instead of a
+    goal bar, a Behind / On pace status or a streak, adds nothing to the team
+    goal or quota, and is never flagged below goal or below pace; the role
+    label reads Manager; the commission plan is unchanged; other KPI goals
+    (dials, talk time, appointments) are unchanged. History as it was: a rep
+    entry in config/sales-reps.json now holds today's values plus an
+    optional `previously` list of earlier eras (a `through` day and only the
+    fields that differed), and every goal, quota and pace figure reads the
+    settings in force on the day the period is judged on (its last day;
+    today for a period in progress) — the same rule the roster already
+    follows — so the weeks and months closed before Dec 10 keep the goals
+    they were judged by (team 33 per week, 132 per month) while the week and
+    month in progress use the new ones. Code: `repSettingsOn`,
+    `monthlyQuotaFor`, `repRoleLabel` and a day-aware `repRate` (null for a
+    manager's submissions goal) in src/lib/reps.ts, used by goals.ts,
+    commission.ts, teamPace.ts, me/pace.ts and the reports; the rep weekly
+    goal line and streak follow the rate as of this week. The reconcile test
+    now also checks that the page's team quota is the sum of its per-rep
+    quota hooks (a manager's 0 included) and equals the function's. Nothing
+    here touches GHL.

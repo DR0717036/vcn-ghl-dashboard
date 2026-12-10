@@ -3,7 +3,11 @@
 // config/sales-reps.json scaled by that rep's kpiMultiplier (or replaced by a
 // goalOverrides entry), for the days the rep was on the team inside the
 // period (startDate / endDate), and the team goal is the SUM of every rep's
-// goal, so it follows the roster on each date rather than a fixed head count. For
+// goal, so it follows the roster on each date rather than a fixed head count. Each
+// rep's rate is the one in force on the day the period is judged on (its last
+// day; today for a period in progress), so a closed week keeps the goal it was
+// judged by when a rate changes later; a manager carries no submissions goal
+// and is left out of that KPI's per-rep goals and team sum. For
 // a selected date range the dashboard turns the rate into a goal for the
 // whole period, then scales it to the elapsed portion so an in-progress
 // period can be judged fairly. Nothing here is invented: a KPI without a
@@ -93,10 +97,15 @@ function repGoals(kpiKey: string, base: number, unit: "day" | "week", range: Dat
   let count = 0;
   const exceptions: string[] = [];
   const tenure: string[] = [];
+  const noGoal: string[] = [];
   for (const r of salesReps) {
     const daysOn = activeDays(r, range.start, range.fullEnd);
     if (daysOn <= 0) continue;
-    const rate = repRate(r, kpiKey, base);
+    const rate = repRate(r, kpiKey, base, day);
+    if (rate === null) {
+      noGoal.push(`${r.name} none (manager)`);
+      continue;
+    }
     const elapsedOn = range.partial ? Math.min(daysOn, activeDays(r, range.start, range.end)) : daysOn;
     const g: RepGoal = { full: (rate * daysOn) / perUnit, scaled: (rate * elapsedOn) / perUnit, rate };
     perRep[r.userId] = g;
@@ -110,7 +119,7 @@ function repGoals(kpiKey: string, base: number, unit: "day" | "week", range: Dat
     const note = tenureNote(r, range.start, range.fullEnd);
     if (note) tenure.push(`${r.name} ${note}`);
   }
-  const basis = `${fmt(base)} per rep per ${unit}${exceptions.length ? ` (${exceptions.join(", ")})` : ""}, ${count} rep${count === 1 ? "" : "s"} on the team at the end of the period${tenure.length ? ` (${tenure.join("; ")}: counted for their days on the team)` : ""}, team ${fmt(teamRate)} per ${unit}`;
+  const basis = `${fmt(base)} per rep per ${unit}${exceptions.length || noGoal.length ? ` (${[...exceptions, ...noGoal].join(", ")})` : ""}, ${count} rep${count === 1 ? "" : "s"} with this goal on the team at the end of the period${tenure.length ? ` (${tenure.join("; ")}: counted for their days on the team)` : ""}, team ${fmt(teamRate)} per ${unit}`;
   return { perRep, full, scaled, teamRate, count, basis };
 }
 
@@ -135,8 +144,13 @@ export function goalFor(kpiKey: string, range: DateRange): Goal | null {
       const exceptions: string[] = [];
       let team = 0;
       const reps = activeReps(range);
+      const day = rosterDay(range);
       for (const rep of reps) {
-        const rate = repRate(rep, kpiKey, perWeek);
+        const rate = repRate(rep, kpiKey, perWeek, day);
+        if (rate === null) {
+          exceptions.push(`${rep.name} none (manager)`);
+          continue;
+        }
         perRep[rep.userId] = { full: rate, scaled: rate, rate };
         team += rate;
         if (Math.abs(rate - perWeek) > 1e-9) exceptions.push(`${rep.name} ${fmt(rate)}`);

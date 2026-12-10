@@ -48,6 +48,8 @@ import BandHeading from "./BandHeading";
 import Motion from "./Motion";
 import { SECTIONS } from "./sections";
 import SubmissionsCard from "./SubmissionsCard";
+import TeamPaceCard from "./TeamPaceCard";
+import { computeTeamPace } from "@/lib/teamPace";
 import BountiesCard from "./BountiesCard";
 import TrackerCard from "./TrackerCard";
 import { latestTrackerCheck } from "@/lib/tracker/run";
@@ -133,6 +135,8 @@ export default async function ScorecardPage({ searchParams }: { searchParams: Pr
   const inboundChannel = inboundChannelCard(messaging);
   // Commission on the events inside the selected range (quota and Won (MTD) stay month-to-date).
   const commission = computeCommission(range, now);
+  // Team pace (owner request 2026-12-09): always this calendar month plus the week / month / year comparison series, whatever range is selected.
+  const teamPace = computeTeamPace(now, commission);
   // Won row: both modes are computed so the client toggle can switch without a request.
   const wonMonthly = computeMonthly(now);
   const wonModes = (["current", "period"] as const).map((mode) => {
@@ -268,6 +272,9 @@ export default async function ScorecardPage({ searchParams }: { searchParams: Pr
           ))}
           <div className="kpi-row cols-1">
             <SubmissionsCard s={submissions} c={commission} rangeQuery={rangeQuery} rangeLabel={range.label} />
+          </div>
+          <div className="kpi-row cols-1">
+            <TeamPaceCard p={teamPace} />
           </div>
         </div>
       </section>

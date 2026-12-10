@@ -26,7 +26,7 @@ import raw from "../../config/commission.json";
 import { getDb } from "@/lib/db";
 import { addMonths, fmtDay, resolveRange, startOfMonth, type DateRange } from "@/lib/dates";
 import { mappingConfig } from "@/lib/mapping-config";
-import { activeDays, activeMs, salesReps, tenureNote, tenureShare, type Rep } from "@/lib/reps";
+import { activeDays, activeMs, monthlyQuotaFor, salesReps, tenureNote, type Rep } from "@/lib/reps";
 import { computeSubmissions, submissionEvents } from "@/lib/submissions";
 
 export interface PlanSubmissionRetro {
@@ -251,8 +251,10 @@ export interface RepMtd {
   monthlyQuota: number;
   /** The configured monthly quota before any pro-rating. */
   quotaFull: number;
-  /** Why the quota differs from the configured one ("pro-rated: on the team from Nov 16 (15 of 30 days)"), or null. */
+  /** Why the quota differs from the configured one ("pro-rated: on the team from Nov 16 (15 of 30 days)", "no quota: manager"), or null. */
   quotaNote: string | null;
+  /** True when the rep is a manager this month: no quota, no quota status; submissions still count. */
+  manager: boolean;
   quotaPct: number;
   /** good: 100%+, warn: 50–99%, bad: below 50% once more than half the month has elapsed, else neutral. */
   quotaStatus: QuotaStatus;
@@ -308,15 +310,13 @@ export function computeCommission(range: DateRange, now: Date): CommissionReport
     const plan = planFor(rep);
     const submissionsMtd = subsByUser.get(rep.userId) ?? 0;
     const lines = wonByUser.get(rep.userId) ?? [];
-    const quotaFull = rep.monthlyQuota > 0 ? rep.monthlyQuota : 0;
-    // A rep who joined or left during the month owes the quota for their days on the team, in whole submissions.
-    const share = tenureShare(rep, month.start, month.fullEnd);
+    // The quota in force on the month's last day; a rep who joined or left during the month owes the quota for their days on the team, in whole submissions; a manager owes none.
+    const { full: quotaFull, quota, share, manager } = monthlyQuotaFor(rep, month.start, month.fullEnd);
     const wholeMonth = share >= 1 - 1e-9;
-    const quota = wholeMonth ? quotaFull : Math.round(quotaFull * share);
     const onMs = activeMs(rep, month.start, month.fullEnd);
     const repElapsed = onMs > 0 ? Math.min(1, activeMs(rep, month.start, month.end) / onMs) : monthElapsedFraction;
     const monthDays = Math.round((month.fullEnd.getTime() - month.start.getTime()) / 86_400_000);
-    const quotaNote = wholeMonth ? null : share <= 0 ? "not on the team this month" : `pro-rated: on the team ${tenureNote(rep, month.start, month.fullEnd) ?? ""} (${Math.round(activeDays(rep, month.start, month.fullEnd))} of ${monthDays} days)`;
+    const quotaNote = manager ? "no quota: manager" : wholeMonth ? null : share <= 0 ? "not on the team this month" : `pro-rated: on the team ${tenureNote(rep, month.start, month.fullEnd) ?? ""} (${Math.round(activeDays(rep, month.start, month.fullEnd))} of ${monthDays} days)`;
     const quotaPct = quota > 0 ? submissionsMtd / quota : 0;
     const commission = forRange.get(rep.userId)!;
     const commissionMtd = forMonth.get(rep.userId)!;
@@ -329,6 +329,7 @@ export function computeCommission(range: DateRange, now: Date): CommissionReport
       monthlyQuota: quota,
       quotaFull,
       quotaNote,
+      manager,
       quotaPct,
       quotaStatus: quota > 0 ? quotaStatus(quotaPct, repElapsed) : "neutral",
       wonMtd: lines.length,

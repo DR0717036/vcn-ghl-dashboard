@@ -50,6 +50,8 @@ export interface RepPaceData {
   monthShort: string;
   mtd: number;
   quota: number;
+  /** A manager: no monthly quota and no weekly submissions goal; submissions still count. */
+  manager: boolean;
   quotaPct: number | null;
   quotaStatus: QuotaStatus;
   /** True when month-to-date is at or above the quota spread evenly over the working days done. */
@@ -125,8 +127,8 @@ export function computeRepPace(rep: Rep, now: Date): RepPaceData {
     const row = subs.rows.find((x) => x.userId === rep.userId);
     const offTeam = !tenureOverlaps(rep, range.start, range.fullEnd);
     const goal = offTeam ? null : (subs.goal?.perRep[rep.userId]?.full ?? null);
-    // The goal line is the rep's own full weekly rate (a week they joined mid-way shows a pro-rated bar goal instead).
-    if (weeklyGoal === null && subs.goal?.perRep[rep.userId]) weeklyGoal = subs.goal.perRep[rep.userId].rate;
+    // The goal line is the rep's own weekly rate as of this week (a week they joined mid-way shows a pro-rated bar goal instead; earlier weeks keep the goals they were judged by).
+    if (back === 0 && subs.goal?.perRep[rep.userId]) weeklyGoal = subs.goal.perRep[rep.userId].rate;
     const combined = subs.value === null ? null : (row?.total ?? 0);
     weeks.push({
       label: fmtRangeShort(range.start, range.fullEnd),
@@ -190,6 +192,9 @@ export function computeRepPace(rep: Rep, now: Date): RepPaceData {
   }
   // The week in progress extends the streak once it is already met.
   if (weeks[0]?.met === true) count += 1;
+  // Without a weekly goal now (a manager) there is no streak to keep, whatever earlier weeks were judged by.
+  if (weeklyGoal === null) count = 0;
+  const manager = r?.manager ?? false;
   const tenure = tenureNote(rep, month.start, month.fullEnd);
   const tenureLine = tenure ? `Partial month — you are counted ${tenure}: the quota (${quota.toLocaleString("en-US")} of the configured ${(r?.quotaFull ?? quota).toLocaleString("en-US")}), the working days, and the weekly goals cover only your days on the team; weeks before your start date carry no goal and are not judged.` : null;
 
@@ -198,6 +203,7 @@ export function computeRepPace(rep: Rep, now: Date): RepPaceData {
     monthShort: `${fmtDay(month.start)} – ${fmtDay(new Date(month.fullEnd.getTime() - 1))}`,
     mtd,
     quota,
+    manager,
     quotaPct: quota > 0 ? mtd / quota : null,
     quotaStatus: quota > 0 ? quotaStatus(mtd / quota, commission.monthElapsedFraction) : "neutral",
     onPace: expectedToday === null ? true : mtd >= expectedToday - 1e-9,
@@ -215,6 +221,7 @@ export function computeRepPace(rep: Rep, now: Date): RepPaceData {
     streak: { count, weeks: weeks.slice().reverse(), weeklyGoal },
     notes: [
       ...(tenureLine ? [tenureLine] : []),
+      ...(manager ? ["Manager — your settings carry no monthly quota and no weekly submissions goal, so there is no quota bar, pace status or streak; your submissions still count here and in every team figure. Weeks before the change keep the goal they were judged by."] : []),
       "Month to date — your combined submissions this calendar month (CA 101 + IAU App, every semester), the same figure as the month-to-date column of Program Submissions, against the monthly quota in your rep settings.",
       `Working days — ${cfg.workingDays.map((d) => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d]).join(", ")} (config/weekly-report.json). Expected by today spreads the quota evenly over the month's working days.`,
       "Projected month-end — your current rate per working day carried to the end of the month. Needed per day — the gap to quota spread over the working days left.",

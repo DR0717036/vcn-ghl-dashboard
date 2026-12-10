@@ -3,8 +3,11 @@
 // when an admin is looking, a notice with the way back to Rep Performance.
 
 import type { RepView } from "@/lib/me/context";
+import { repSettingsOn } from "@/lib/reps";
+import { nyDayKey } from "@/lib/dates";
 
 export default function RepHeader({ view }: { view: RepView }) {
+  const settings = repSettingsOn(view.rep, nyDayKey(new Date()));
   return (
     <div className="me-header">
       {view.viewingAs ? (
@@ -27,7 +30,9 @@ export default function RepHeader({ view }: { view: RepView }) {
           <h1 className="page-title me-title">{view.name}</h1>
           <div className="me-plan">
             <span className="pill pill-neutral">{view.role}</span>
-            <span className="note">Monthly quota {view.rep.monthlyQuota.toLocaleString("en-US")} submissions · plan {view.rep.commissionPlan}</span>
+            <span className="note">
+              {settings.role === "manager" ? "No monthly quota (manager)" : `Monthly quota ${settings.monthlyQuota.toLocaleString("en-US")} submissions`} · plan {view.rep.commissionPlan}
+            </span>
           </div>
         </div>
       </div>

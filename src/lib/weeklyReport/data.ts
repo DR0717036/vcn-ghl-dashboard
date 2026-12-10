@@ -24,7 +24,7 @@ import { computeMilestoneByKey } from "@/lib/milestones";
 import { needsCallCounts } from "@/lib/needsCall";
 import { computeRepCalls } from "@/lib/repCalls";
 import { computeRepPerformance } from "@/lib/repPerformance";
-import { activeReps, repWorkingDayKeys } from "@/lib/reps";
+import { activeReps, repRoleLabel, repWorkingDayKeys } from "@/lib/reps";
 import { computeSubmissions } from "@/lib/submissions";
 import { CORE_SYNC_KIND, HISTORY_START } from "@/lib/sync/core";
 import { failedPhases, runningTooLong } from "@/lib/syncStatus";
@@ -93,7 +93,10 @@ export interface RepPace {
   photo: string | null;
   role: string;
   mtd: number;
+  /** 0 for a manager (no quota). */
   quota: number;
+  /** A manager: no quota, no pace percentage; submissions still count in the team total. */
+  manager: boolean;
   quotaPct: number | null;
   projected: number | null;
   neededPerDay: number | null;
@@ -423,9 +426,10 @@ export function buildWeeklyReport(weekStart: Date, now: Date): WeeklyReportData 
       name: rep.name,
       initials: row?.initials ?? (rep.name.replace(/[.]/g, "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]?.toUpperCase() ?? "").join("") || "?"),
       photo: row?.photo ?? null,
-      role: row?.role ?? ((rep.kpiMultiplier ?? 1) >= 1 ? "Full-time" : "Part-time"),
+      role: row?.role ?? repRoleLabel(rep, nyDayKey(now)),
       mtd,
       quota,
+      manager: r?.manager ?? false,
       quotaPct: quota > 0 ? mtd / quota : null,
       projected: repElapsed.length > 0 ? Math.round((mtd / repElapsed.length) * repAll.length) : null,
       neededPerDay: quota > 0 && repRemaining > 0 ? Math.max(0, quota - mtd) / repRemaining : null,

@@ -19,7 +19,7 @@ export default function PaceCard({ p }: { p: RepPaceData }) {
   const fill = p.quotaPct === null ? 0 : Math.min(1, p.quotaPct);
   // The dashboard accent blue (owner edit, round 2); the pace mark shows where an even pace would be.
   const barCls = p.quotaPct === null ? "me-bar-none" : "me-bar-accent";
-  const pill = PILL[p.quotaStatus] ?? PILL.neutral;
+  const pill = p.quota > 0 ? (PILL[p.quotaStatus] ?? PILL.neutral) : { cls: "pill-neutral", label: p.manager ? "No quota · manager" : "No quota" };
   const perDay = p.neededPerDay === null ? (p.quota > 0 && p.mtd >= p.quota ? "Quota met" : "—") : p.neededPerDay >= 20 ? n(Math.round(p.neededPerDay)) : p.neededPerDay.toFixed(1);
   const wk = p.thisWeek !== null && p.lastWeek !== null ? p.thisWeek - p.lastWeek : null;
   const wkPill = wk === null ? null : wk > 0 ? { cls: "pill-ok", text: `▲ +${n(wk)} vs last week` } : wk < 0 ? { cls: "pill-bad", text: `▼ ${n(wk)} vs last week` } : { cls: "pill-neutral", text: "same as last week" };
@@ -32,13 +32,13 @@ export default function PaceCard({ p }: { p: RepPaceData }) {
       <div className="me-hero">
         <div className="me-hero-main">
           <div className="stat-value" data-me-pace-mtd={p.mtd} data-me-commission-mtd={p.commissionMtd.amount ?? ""}>
-            {n(p.mtd)} <span className="me-hero-of">of {n(p.quota)}</span>
+            {n(p.mtd)} {p.quota > 0 ? <span className="me-hero-of">of {n(p.quota)}</span> : <span className="me-hero-of">submissions</span>}
             <span className="me-hero-value" title="This month's commission estimate under your plan; the official calculation is done outside this dashboard">
               {p.commissionMtd.amount === null ? "—" : usd(p.commissionMtd.amount)} <span className="me-hero-of">commission</span>
             </span>
           </div>
           <div className="note">
-            month to date · quota {n(p.quota)} · commission estimate: {p.commissionMtd.calc}
+            month to date · {p.quota > 0 ? `quota ${n(p.quota)}` : p.manager ? "no monthly quota (manager)" : "no monthly quota"} · commission estimate: {p.commissionMtd.calc}
           </div>
           {p.potential ? (
             <div className="me-potential">
@@ -55,7 +55,7 @@ export default function PaceCard({ p }: { p: RepPaceData }) {
           <span style={{ width: `${Math.round(fill * 100)}%` }} />
           {p.expectedToday !== null && p.quota > 0 ? <i className="me-bar-mark" style={{ left: `${Math.min(100, Math.round((p.expectedToday / p.quota) * 100))}%` }} title={`Expected by today: ${n(Math.round(p.expectedToday))}`} aria-hidden="true" /> : null}
         </div>
-        <div className="note me-goal-text">{p.quota > 0 ? `${pct}% of quota · expected by today ${p.expectedToday === null ? "—" : n(Math.round(p.expectedToday))} (the mark) · ${p.onPace ? "on pace" : "behind pace"}` : "No monthly quota is set for you."}</div>
+        <div className="note me-goal-text">{p.quota > 0 ? `${pct}% of quota · expected by today ${p.expectedToday === null ? "—" : n(Math.round(p.expectedToday))} (the mark) · ${p.onPace ? "on pace" : "behind pace"}` : p.manager ? "No monthly quota: as a manager you carry no submissions quota or weekly goal; your submissions still count." : "No monthly quota is set for you."}</div>
       </div>
       <div className="stat-tiles">
         <div className="stat-tile">

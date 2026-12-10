@@ -358,8 +358,10 @@ export function leaderboardFallback(d: WeeklyReportData): string {
   if (d.reps.length === 0) return "No sales reps are configured.";
   const top = d.reps[0];
   const bottom = d.reps[d.reps.length - 1];
-  const met = d.reps.filter((r) => r.attainment !== null && r.attainment >= 1).length;
-  return `${top.name} led with ${n(top.combined)} submissions and ${bottom.name} had ${n(bottom.combined)}; ${n(met)} of ${n(d.reps.length)} reps met their weekly goal.`;
+  const withGoal = d.reps.filter((r) => r.combinedGoal !== null && r.combinedGoal > 0);
+  const met = withGoal.filter((r) => r.attainment !== null && r.attainment >= 1).length;
+  const noGoal = d.reps.filter((r) => r.combinedGoal === null || r.combinedGoal <= 0);
+  return `${top.name} led with ${n(top.combined)} submissions and ${bottom.name} had ${n(bottom.combined)}; ${n(met)} of ${n(withGoal.length)} reps with a weekly goal met it${noGoal.length ? ` (${noGoal.map((r) => r.name).join(", ")}: no goal)` : ""}.`;
 }
 
 /** A small labelled statistic cell for mini rows (label, value, optional sub-line); the cell carries the font. */
@@ -570,7 +572,7 @@ function renderHtmlBody(d: WeeklyReportData, narrative: Narrative | null, charts
     .map((r, i) => {
       const pct = r.quotaPct;
       const proj = r.projected !== null && r.quota > 0 ? r.projected / r.quota : null;
-      return `<tr${i ? ` style="border-top:1px solid ${C.border}"` : ""}><td width="32" valign="middle" style="padding:8px 8px 8px 0">${avatar(r, 32)}</td><td width="112" valign="middle" style="padding:8px 8px 8px 0;font:600 11px/1.3 ${FONT};color:${C.muted}"><b style="font-size:13px;color:${C.ink}">${esc(r.name)}</b><br>${esc(r.role.toLowerCase())}</td><td valign="middle" style="padding:8px 8px 8px 0;font:600 11px/1.4 ${FONT};color:${C.secondary}">${markedBar(pct ?? 0, paceColor(pct), { hollow: proj })}<div style="margin-top:4px">${n(r.mtd)} / ${n(r.quota)} quota${pct === null ? "" : ` · ${n(Math.round(pct * 100))}%`} · need ${esc(needText(r.mtd, r.quota, r.neededPerDay))}${r.projected !== null ? ` · ▢ projected ${n(r.projected)}` : ""}</div></td><td width="104" align="right" valign="middle" style="padding:8px 0 8px 6px;font:500 10px/1.3 ${FONT};color:${C.muted}"><b style="font-size:13px">${r.commissionMtd === null ? "—" : esc(fmtValue("usd", r.commissionMtd))}</b><br>${esc(r.commissionLabel)}</td></tr>`;
+      return `<tr${i ? ` style="border-top:1px solid ${C.border}"` : ""}><td width="32" valign="middle" style="padding:8px 8px 8px 0">${avatar(r, 32)}</td><td width="112" valign="middle" style="padding:8px 8px 8px 0;font:600 11px/1.3 ${FONT};color:${C.muted}"><b style="font-size:13px;color:${C.ink}">${esc(r.name)}</b><br>${esc(r.role.toLowerCase())}</td><td valign="middle" style="padding:8px 8px 8px 0;font:600 11px/1.4 ${FONT};color:${C.secondary}">${markedBar(pct ?? 0, paceColor(pct), { hollow: proj })}<div style="margin-top:4px">${r.quota > 0 ? `${n(r.mtd)} / ${n(r.quota)} quota${pct === null ? "" : ` · ${n(Math.round(pct * 100))}%`} · need ${esc(needText(r.mtd, r.quota, r.neededPerDay))}` : `${n(r.mtd)} submissions · no quota${r.manager ? " (manager)" : ""}`}${r.projected !== null ? ` · ▢ projected ${n(r.projected)}` : ""}</div></td><td width="104" align="right" valign="middle" style="padding:8px 0 8px 6px;font:500 10px/1.3 ${FONT};color:${C.muted}"><b style="font-size:13px">${r.commissionMtd === null ? "—" : esc(fmtValue("usd", r.commissionMtd))}</b><br>${esc(r.commissionLabel)}</td></tr>`;
     })
     .join("");
   const repPaceHtml = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse"><tr><td colspan="3" style="${colHead}">SUBMISSIONS VS MONTHLY QUOTA</td><td align="right" style="${colHead}">EST. COMMISSION</td></tr>${repPaceRows}</table>`;
@@ -855,7 +857,7 @@ export function renderText(d: WeeklyReportData, narrative: Narrative | null): st
   const t = d.pace.team;
   out.push(`${d.pace.monthLabel}, as of ${fmtDateTime(d.pace.asOf)}. Team: ${n(t.mtd)} of ${n(t.quota)} quota (${t.quota > 0 ? Math.round((t.mtd / t.quota) * 100) : 0}%). Projected month end at current pace: ${t.projected === null ? "n/a" : n(t.projected)}. Needed per working day: ${t.neededPerDay === null ? "n/a" : t.neededPerDay.toFixed(1)}. ${n(d.pace.workingDaysRemaining)} of ${n(d.pace.workingDaysTotal)} working days left.`);
   if (narrative) out.push(narrative.projections);
-  out.push(textTable(["Rep", "MTD/quota", "Pace", "Proj.", "Need/day", "Est. commission"], d.pace.reps.map((r) => [r.name, `${n(r.mtd)}/${n(r.quota)}`, r.quotaPct === null ? "-" : `${Math.round(r.quotaPct * 100)}%`, r.projected === null ? "-" : n(r.projected), r.neededPerDay === null ? "-" : r.neededPerDay.toFixed(1), r.commissionMtd === null ? "-" : fmtValue("usd", r.commissionMtd)]), [18, 10, 6, 6, 9, 16]));
+  out.push(textTable(["Rep", "MTD/quota", "Pace", "Proj.", "Need/day", "Est. commission"], d.pace.reps.map((r) => [r.name, r.quota > 0 ? `${n(r.mtd)}/${n(r.quota)}` : `${n(r.mtd)}/no quota`, r.quotaPct === null ? "-" : `${Math.round(r.quotaPct * 100)}%`, r.projected === null ? "-" : n(r.projected), r.neededPerDay === null ? "-" : r.neededPerDay.toFixed(1), r.commissionMtd === null ? "-" : fmtValue("usd", r.commissionMtd)]), [18, 10, 6, 6, 9, 16]));
   out.push("Semester totals (Veteran G.I. Bill):");
   out.push(textTable(["Semester", "Sub MTD", "Acc MTD", `Sub since ${d.pace.toDateSince ?? "start"}`, `Acc since ${d.pace.toDateSince ?? "start"}`], d.pace.semesters.map((s) => [s.label, fmtValue("count", s.submittedMtd), fmtValue("count", s.acceptedMtd), fmtValue("count", s.submittedToDate), fmtValue("count", s.acceptedToDate)]), [22, 8, 8, 20, 20]));
   out.push(`Estimated commission to date: ${fmtValue("usd", d.pace.commissionMtd)} (estimated from dashboard counts).`);

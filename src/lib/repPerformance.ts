@@ -31,7 +31,7 @@ import { firstEvents } from "@/lib/milestones";
 import type { RepApptsResult } from "@/lib/appointments";
 import type { RepCallsResult } from "@/lib/repCalls";
 import { fmtDuration } from "@/lib/repCalls";
-import { activeReps, salesReps, tenureOverlaps, type Rep } from "@/lib/reps";
+import { activeReps, repRoleLabel, rosterDay, salesReps, tenureOverlaps, type Rep } from "@/lib/reps";
 import { iauKeys, submissionEvents, type SubmissionsResult } from "@/lib/submissions";
 import { wonOpps } from "@/lib/wonRow";
 
@@ -86,7 +86,7 @@ export interface RepScore {
   name: string;
   initials: string;
   photoUrl: string | null;
-  role: "Full-time" | "Part-time" | "Other";
+  role: "Manager" | "Full-time" | "Part-time" | "Other";
   isRep: boolean;
   planLabel: string | null;
   metrics: Record<string, Metric>;
@@ -213,7 +213,11 @@ export function computeRepPerformance(input: {
       ca101: { value: sub?.ca101 ?? 0, text: n(sub?.ca101 ?? 0) },
       iau: { value: sub?.iau ?? 0, text: n(sub?.iau ?? 0), title: `IAU App Submitted (${submissions.semester.label}) contacts credited to this user; the Semester dropdown in the Submissions section switches this tile (combined submissions count every semester).` },
       combined: { value: sub?.total ?? 0, text: n(sub?.total ?? 0), status: combinedStatus, sub: combinedGoal ? `goal ${Math.round(combinedGoal.full)}${submissions.goal?.partial && Math.round(combinedGoal.scaled) !== Math.round(combinedGoal.full) ? ` · ${Math.round(combinedGoal.scaled)} by now` : ""}` : undefined },
-      quota: mtd ? { value: mtd.monthlyQuota > 0 ? mtd.submissionsMtd / mtd.monthlyQuota : null, text: `${n(mtd.submissionsMtd)}/${n(mtd.monthlyQuota)}`, sub: `${Math.round(mtd.quotaPct * 100)}% · ${commission.monthLabel}`, status: mtd.quotaStatus === "good" ? "met" : mtd.quotaStatus === "warn" ? "on_track" : mtd.quotaStatus === "bad" ? "missed" : null, title: "Combined submissions this calendar month over the monthly quota." } : { value: null, text: DASH },
+      quota: mtd
+        ? mtd.quotaFull > 0
+          ? { value: mtd.monthlyQuota > 0 ? mtd.submissionsMtd / mtd.monthlyQuota : null, text: `${n(mtd.submissionsMtd)}/${n(mtd.monthlyQuota)}`, sub: `${Math.round(mtd.quotaPct * 100)}% · ${commission.monthLabel}`, status: mtd.quotaStatus === "good" ? "met" : mtd.quotaStatus === "warn" ? "on_track" : mtd.quotaStatus === "bad" ? "missed" : null, title: "Combined submissions this calendar month over the monthly quota." }
+          : { value: null, text: n(mtd.submissionsMtd), sub: `${mtd.quotaNote ?? "no quota"} · ${commission.monthLabel}`, status: null, title: "Combined submissions this calendar month; this rep carries no monthly quota." }
+        : { value: null, text: DASH },
       won: { value: won.length, text: `${n(won.length)} · ${usd(wonValue)}`, title: "Opportunities that first became won during the range, credited to the owner at the won event; Opportunity Value, not cash." },
       needsCall: userId ? { value: needsCall.counts.get(userId) ?? 0, text: n(needsCall.counts.get(userId) ?? 0), sub: `no call in ${n(needsCall.silentDays)}+ days · snapshot`, title: `Open leads in Tier 1–7, Sale in Progress, Active Reply, or a No Show stage with no outbound call from this rep for more than ${n(needsCall.silentDays)} days, as of the last sync (the date range does not apply).` } : { value: null, text: DASH, title: "Only configured reps have a needs-a-call count." },
       closeRate: { value: cr && cr.submitted > 0 ? cr.won / cr.submitted : null, text: cr && cr.submitted > 0 ? pct(cr.won, cr.submitted) : DASH, sub: cr ? `${n(cr.won)} won of ${n(cr.submitted)} submitted` : undefined, title: "Of the contacts this rep submitted in the range (CA 101 or IAU App, any semester), the share whose opportunity is won now." },
@@ -246,7 +250,7 @@ export function computeRepPerformance(input: {
       name,
       initials: initialsOf(name),
       photoUrl: photoFor(rep?.photo),
-      role: !isRep ? "Other" : (rep?.kpiMultiplier ?? 1) >= 1 ? "Full-time" : "Part-time",
+      role: !isRep ? "Other" : rep ? repRoleLabel(rep, rosterDay(range)) : "Full-time",
       isRep,
       planLabel: mtd?.planLabel ?? null,
       metrics,

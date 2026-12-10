@@ -11,10 +11,39 @@
 // the team inside the period. History is never dropped: `salesReps` is the
 // full configured list, so commission, invoices, and drilldowns for the days
 // a former rep worked stay correct.
+//
+// Settings over time (owner request 2026-12-10): a rep's goal rate, monthly
+// quota and role can change. The entry carries today's values; `previously`
+// lists earlier eras (the fields that differed, in force through a given
+// day), and every goal, quota and pace figure reads the settings in force on
+// the day the period is judged on (its last day; today for a period in
+// progress), so closed weeks and months keep the goals they were judged by.
+// A rep with role "manager" carries no submission goal and no monthly quota:
+// their submissions still count everywhere, but they show "no quota" instead
+// of a goal bar or a pace status and add nothing to the team goal or quota.
 
 import raw from "../../config/sales-reps.json";
 import { addDays, dayKeysBetween, fmtDay, nyDayKey, nyParts, parseNyDay, type DateRange } from "@/lib/dates";
 import { getDb } from "@/lib/db";
+
+export type RepRole = "rep" | "manager";
+
+/** The fields of a rep entry that can change over time. */
+export interface RepSettings {
+  /** Scales every per-rep goal rate: 1.0 full-time, 0.5 part-time. */
+  kpiMultiplier: number;
+  /** Combined submissions expected in a calendar month (0 = none). */
+  monthlyQuota: number;
+  /** Fixed goal rates for specific KPIs, in the KPI's own unit, replacing base × multiplier. */
+  goalOverrides?: Record<string, number>;
+  /** "manager": no submission goal and no monthly quota. */
+  role: RepRole;
+}
+
+/** An earlier era of a rep's settings: the fields that differed from today's values, in force through `through` ("YYYY-MM-DD", New York, inclusive). */
+export interface RepEra extends Partial<RepSettings> {
+  through: string;
+}
 
 export interface Rep {
   name: string;
@@ -32,6 +61,10 @@ export interface Rep {
   commissionPlan: string;
   /** Fixed goal rates for specific KPIs, in the KPI's own unit, replacing base × multiplier. */
   goalOverrides?: Record<string, number>;
+  /** "manager" = no submission goal and no monthly quota (missing = "rep"). */
+  role?: RepRole;
+  /** Earlier settings, each in force through its `through` day; see repSettingsOn. */
+  previously?: RepEra[];
   /** Path under public/ to the rep's photo (e.g. "reps/jane-doe.jpg"); initials are shown when missing. */
   photo?: string;
   /** First day on the team, "YYYY-MM-DD" in New York; missing = since the start of history. */
@@ -43,12 +76,62 @@ export interface Rep {
 /** Every configured rep, present and former. Use this for history (commission, invoices, matching events to people); use activeReps / repRoster for lists and goals. */
 export const salesReps: Rep[] = (raw as { reps: Rep[] }).reps;
 
-/** One rep's goal rate for a KPI: the override if set, otherwise the base rate × the rep's multiplier. */
-export function repRate(rep: Rep, kpiKey: string, base: number): number {
-  const o = rep.goalOverrides?.[kpiKey];
+/**
+ * The settings in force on the New York day `dayKey`: today's values from the
+ * entry, unless an era in `previously` covers that day (the era with the
+ * earliest `through` on or after the day), whose fields replace them.
+ */
+export function repSettingsOn(rep: Rep, dayKey: string): RepSettings {
+  const cur: RepSettings = { kpiMultiplier: rep.kpiMultiplier, monthlyQuota: rep.monthlyQuota, goalOverrides: rep.goalOverrides, role: rep.role === "manager" ? "manager" : "rep" };
+  const era = (rep.previously ?? [])
+    .filter((e) => typeof e.through === "string" && /^\d{4}-\d{2}-\d{2}$/.test(e.through) && e.through >= dayKey)
+    .sort((a, b) => (a.through < b.through ? -1 : 1))[0];
+  if (!era) return cur;
+  return {
+    kpiMultiplier: typeof era.kpiMultiplier === "number" ? era.kpiMultiplier : cur.kpiMultiplier,
+    monthlyQuota: typeof era.monthlyQuota === "number" ? era.monthlyQuota : cur.monthlyQuota,
+    goalOverrides: era.goalOverrides !== undefined ? era.goalOverrides : cur.goalOverrides,
+    role: era.role === "manager" ? "manager" : era.role === "rep" ? "rep" : cur.role,
+  };
+}
+
+/** The KPIs a manager carries no goal for (owner decision 2026-12-10: no submission goal, no quota; other KPI goals are unchanged). */
+export const MANAGER_NO_GOAL_KPIS: ReadonlySet<string> = new Set(["programSubmissions"]);
+
+/** True when the rep is a manager on `dayKey` (today when omitted). */
+export function isManagerOn(rep: Rep, dayKey: string = nyDayKey(new Date())): boolean {
+  return repSettingsOn(rep, dayKey).role === "manager";
+}
+
+/** "Manager", or "Full-time" / "Part-time" from the rep's multiplier, as of `dayKey` (today when omitted). */
+export function repRoleLabel(rep: Rep, dayKey: string = nyDayKey(new Date())): "Manager" | "Full-time" | "Part-time" {
+  const s = repSettingsOn(rep, dayKey);
+  return s.role === "manager" ? "Manager" : (typeof s.kpiMultiplier === "number" ? s.kpiMultiplier : 1) >= 1 ? "Full-time" : "Part-time";
+}
+
+/** One rep's goal rate for a KPI as of `dayKey`: the override if set, otherwise the base rate × the rep's multiplier; null when the rep carries no goal for it (a manager's submissions). */
+export function repRate(rep: Rep, kpiKey: string, base: number, dayKey: string): number | null {
+  const s = repSettingsOn(rep, dayKey);
+  if (s.role === "manager" && MANAGER_NO_GOAL_KPIS.has(kpiKey)) return null;
+  const o = s.goalOverrides?.[kpiKey];
   if (typeof o === "number" && Number.isFinite(o) && o >= 0) return o;
-  const mult = typeof rep.kpiMultiplier === "number" && Number.isFinite(rep.kpiMultiplier) && rep.kpiMultiplier >= 0 ? rep.kpiMultiplier : 1;
+  const mult = typeof s.kpiMultiplier === "number" && Number.isFinite(s.kpiMultiplier) && s.kpiMultiplier >= 0 ? s.kpiMultiplier : 1;
   return base * mult;
+}
+
+/**
+ * The quota a rep owes for the calendar month [monthStart, monthEnd): the
+ * quota in force on the month's last day, pro-rated in whole submissions for
+ * a rep who joined or left during the month; 0 (with `manager` true) for a
+ * manager. Shared by Program Submissions, the pace cards, the Team pace
+ * series and the reports so every quota figure agrees.
+ */
+export function monthlyQuotaFor(rep: Rep, monthStart: Date, monthEnd: Date): { full: number; quota: number; share: number; manager: boolean } {
+  const s = repSettingsOn(rep, nyDayKey(new Date(monthEnd.getTime() - 1)));
+  const manager = s.role === "manager";
+  const full = !manager && typeof s.monthlyQuota === "number" && s.monthlyQuota > 0 ? s.monthlyQuota : 0;
+  const share = tenureShare(rep, monthStart, monthEnd);
+  return { full, quota: share >= 1 - 1e-9 ? full : Math.round(full * share), share, manager };
 }
 
 /** True when the rep is on the team on the New York calendar day `dayKey` ("YYYY-MM-DD"). */

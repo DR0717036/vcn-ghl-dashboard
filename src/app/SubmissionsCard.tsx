@@ -40,7 +40,7 @@ export default function SubmissionsCard({
   const g = s.goal;
   const repGoalCol = hasRepGoals(g);
   const notes = [...s.notes, ...c.notes];
-  if (g) notes.push(`Goal basis — ${g.basis}; each rep is judged against their own goal, the team total against the sum.`);
+  if (g) notes.push(`Goal basis — ${g.basis}; each rep is judged against their own goal, the team total against the sum. A manager carries no submissions goal or monthly quota (shown as "no goal" / "no quota"); their submissions still count in every total.`);
   if (s.unmatchedReps.length > 0) notes.push(`Unmatched reps — not found among GHL users (check the userId in config/sales-reps.json): ${s.unmatchedReps.map((r) => r.name).join(", ")}.`);
 
   const quotaTitle = `Month-to-date combined submissions over the monthly quota. Always the current calendar month (${c.monthLabel}), whatever range is selected.`;
@@ -52,7 +52,7 @@ export default function SubmissionsCard({
     const plan = rep ? planFor(rep) : null;
     const facts = mtd
       ? [
-          { label: "Monthly quota", value: `${n(mtd.submissionsMtd)}/${n(mtd.monthlyQuota)}`, title: quotaTitle },
+          { label: "Monthly quota", value: mtd.quotaFull > 0 ? `${n(mtd.submissionsMtd)}/${n(mtd.monthlyQuota)}` : `${n(mtd.submissionsMtd)} · ${mtd.quotaNote ?? "no quota"}`, title: quotaTitle },
           { label: "Won (MTD)", value: n(mtd.wonMtd), title: `Won opportunities credited this month (${c.monthLabel}).` },
           { label: `Est. commission (${rangeLabel})`, value: `${mtd.commission.amount === null ? DASH : fmtUsd(mtd.commission.amount)} · ${mtd.commission.label}`, title: "Commission on the events inside the selected date range." },
           { label: "Est. commission (month to date)", value: `${mtd.commissionMtd.amount === null ? DASH : fmtUsd(mtd.commissionMtd.amount)} · ${mtd.commissionMtd.label}`, title: `Commission on this calendar month's events so far (${c.monthLabel}).` },
@@ -102,8 +102,17 @@ export default function SubmissionsCard({
     }
     return (
       <>
-        <td className={`num quota quota-${mtd.quotaStatus}`} title={quotaTitle}>
-          {n(mtd.submissionsMtd)}/{n(mtd.monthlyQuota)}
+        <td className={`num quota quota-${mtd.quotaStatus}`} title={mtd.quotaFull > 0 ? quotaTitle : `${quotaTitle} This rep carries no monthly quota.`}>
+          {mtd.quotaFull > 0 ? (
+            <>
+              {n(mtd.submissionsMtd)}/{n(mtd.monthlyQuota)}
+            </>
+          ) : (
+            <>
+              {n(mtd.submissionsMtd)}
+              <span className="plan-label">{mtd.quotaNote ?? "no quota"}</span>
+            </>
+          )}
         </td>
         <td className="num" title={`Won opportunities credited this month (${c.monthLabel}).`}>
           {n(mtd.wonMtd)}
@@ -162,7 +171,7 @@ export default function SubmissionsCard({
                       {rg ? `${Math.round(rg.full)}${g.partial && !g.snapshot && Math.round(rg.scaled) !== Math.round(rg.full) ? ` (${Math.round(rg.scaled)} by now)` : ""}` : DASH}
                     </td>
                   ) : null}
-                  {repGoalCol ? <td className="status">{r.userId ? <StatusPill status={repGoalStatus(r.total, g, r.userId)} /> : null}</td> : null}
+                  {repGoalCol ? <td className="status">{r.userId ? rg ? <StatusPill status={repGoalStatus(r.total, g, r.userId)} /> : <span className="note">no goal</span> : null}</td> : null}
                   {mtdCells(r)}
                 </RepDrilldownRow>
               );

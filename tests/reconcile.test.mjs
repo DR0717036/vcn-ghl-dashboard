@@ -16,6 +16,13 @@
 //      and every semester's card must equal the Won Opportunities section
 //      (Became Won During Period) and the sum of the rep cards, and the
 //      admin page HTML must show the same count.
+//   4. Team pace card (owner request 2026-12-09): for This Month its
+//      month-to-date headline, team quota and per-rep bars must equal the
+//      Program Submissions table, every bar's Army + Veteran split and
+//      per-user counts must add up, the bar for the period in progress must
+//      equal the table total (This Week and This Month), the drilldown
+//      behind that bar must list exactly that many rows, and the admin page
+//      HTML must show the same month-to-date and per-rep numbers.
 // A side-by-side table is printed for every range. Nothing here writes
 // anywhere, and the secret and cookies are never printed.
 //
@@ -125,6 +132,30 @@ describe("admin Enrolled / Won cards = Won Opportunities section = rep cards (sa
   }
 });
 
+describe("admin Team pace card = Program Submissions table = its own bars and drilldown", () => {
+  for (const key of ["this_week", "this_month"]) {
+    test(key, async () => {
+      const r = reports[key];
+      assert.ok(r, `no report for ${key}`);
+      const t = r.teamPace;
+      assert.ok(t, "no Team pace check in the report");
+      const lines = [`\n  ${r.label} · Team pace`];
+      lines.push(`  month to date ${num(t.mtd)} · table Team total ${num(t.tableTotal)} · team quota ${t.quota} · table quotas ${t.quotaSum} · ${t.barsChecked} bars checked`);
+      for (const x of t.reps) lines.push(`  ${pad(x.name, 18)}card ${x.card}/${x.quotaCard}  table ${x.table}/${x.quotaTable}`);
+      if (t.bar) lines.push(`  ${t.bar.view} · ${t.bar.label}: bar ${num(t.bar.count)} · table ${num(t.bar.table)}`);
+      lines.push(`  ${t.diffs.length === 0 ? "match" : "DIFF: " + t.diffs.join("; ")}`);
+      console.log(lines.join("\n"));
+      assert.deepEqual(t.diffs, [], `Team pace · ${r.label}: ${t.diffs.join("; ")}`);
+      // The bar's drilldown lists exactly the rows the bar counts (read-only; contact details come from the cache or GHL GET /contacts/{id}).
+      assert.ok(t.bar, "no bar for the period in progress");
+      const d = await get(`/api/drilldown?kind=teamSubs&range=custom&from=${t.bar.from}&to=${t.bar.to}`, admin);
+      assert.equal(d.status, 200, d.text.slice(0, 300));
+      assert.ok(d.json?.ok, "team drilldown did not answer ok");
+      assert.equal(d.json.count, t.bar.count, `${t.bar.view} · ${t.bar.label}: the bar shows ${t.bar.count}, its drilldown lists ${d.json.count} rows`);
+    });
+  }
+});
+
 describe("rendered admin page = rendered /me (HTML hooks)", () => {
   for (const key of PAGE_RANGES) {
     test(key, async () => {
@@ -138,6 +169,22 @@ describe("rendered admin page = rendered /me (HTML hooks)", () => {
         const id = w.key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
         const count = attr(adminPage.text, new RegExp(`data-kpi="${id}"[\\s\\S]*?data-won-count="(\\d+)"`), `${w.title} card`);
         assert.equal(count, w.card.count, `${w.title} · ${r.label}: the admin page shows ${count}, the function ${w.card.count}`);
+      }
+      if (key === "this_month" && r.teamPace) {
+        // The Team pace card on the page shows the reconciled month-to-date total and each rep's bar.
+        const mtd = attr(adminPage.text, /data-kpi="teamPace"[\s\S]*?data-team-pace-mtd="(\d*)"/, "Team pace headline");
+        assert.equal(mtd, r.teamPace.mtd, `Team pace · ${r.label}: the admin page shows ${mtd}, the function ${r.teamPace.mtd}`);
+        for (const x of r.teamPace.reps) {
+          const id = x.userId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          const bar = attr(adminPage.text, new RegExp(`data-team-rep="${id}"[^>]*data-team-rep-mtd="(\\d+)"`), `${x.name} Team pace bar`);
+          assert.equal(bar, x.table, `${x.name}: the Team pace bar shows ${bar}, the Program Submissions row ${x.table}`);
+        }
+        // The team quota on the page is the sum of the per-rep quota hooks (a manager's is 0: no quota, owner decision 2026-12-10), and equals the function's.
+        const quotaHook = attr(adminPage.text, /data-kpi="teamPace"[\s\S]*?data-team-pace-quota="(\d*)"/, "Team pace quota");
+        const repQuotas = [...adminPage.text.matchAll(/data-team-rep="[^"]*"[^>]*data-team-rep-quota="(\d+)"/g)].map((m) => Number(m[1]));
+        assert.equal(repQuotas.length, r.teamPace.reps.length, `Team pace: ${repQuotas.length} rep rows on the page, ${r.teamPace.reps.length} in the report`);
+        assert.equal(quotaHook, repQuotas.reduce((t, q) => t + q, 0), `Team pace · ${r.label}: the page's team quota ${quotaHook} is not the sum of its rep rows (${repQuotas.join(" + ")})`);
+        assert.equal(quotaHook, r.teamPace.quota, `Team pace · ${r.label}: the page's team quota ${quotaHook}, the function's ${r.teamPace.quota}`);
       }
       for (const row of r.rows) {
         const id = row.userId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

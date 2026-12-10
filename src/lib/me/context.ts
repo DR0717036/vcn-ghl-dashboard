@@ -8,7 +8,7 @@ import path from "node:path";
 import { redirect } from "next/navigation";
 import type { SignedInUser } from "@/auth";
 import { requirePageUser } from "@/lib/guard";
-import { salesReps, type Rep } from "@/lib/reps";
+import { repRoleLabel, salesReps, type Rep } from "@/lib/reps";
 
 export interface RepView {
   rep: Rep;
@@ -16,8 +16,8 @@ export interface RepView {
   name: string;
   initials: string;
   photoUrl: string | null;
-  /** "Full-time" / "Part-time" from the rep's kpiMultiplier, as the Rep Performance cards label it. */
-  role: "Full-time" | "Part-time";
+  /** "Manager", or "Full-time" / "Part-time" from the rep's kpiMultiplier, as the Rep Performance cards label it. */
+  role: "Manager" | "Full-time" | "Part-time";
   viewer: SignedInUser;
   /** True when an admin is looking at a rep's page. */
   viewingAs: boolean;
@@ -35,7 +35,7 @@ export function photoFor(rel: string | undefined): string | null {
 }
 
 export function repViewOf(rep: Rep, viewer: SignedInUser, viewingAs: boolean): RepView {
-  return { rep, userId: rep.userId, name: rep.name, initials: initialsOf(rep.name), photoUrl: photoFor(rep.photo), role: (rep.kpiMultiplier ?? 1) >= 1 ? "Full-time" : "Part-time", viewer, viewingAs };
+  return { rep, userId: rep.userId, name: rep.name, initials: initialsOf(rep.name), photoUrl: photoFor(rep.photo), role: repRoleLabel(rep), viewer, viewingAs };
 }
 
 /**

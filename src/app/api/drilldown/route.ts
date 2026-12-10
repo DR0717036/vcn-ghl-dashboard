@@ -6,7 +6,7 @@
 import { NextResponse } from "next/server";
 import { isDenied, requireAdminApi } from "@/lib/guard";
 import { isRangeKey, resolveRange } from "@/lib/dates";
-import { milestoneDrilldown, repDrilldown } from "@/lib/drilldown";
+import { milestoneDrilldown, repDrilldown, teamSubmissionsDrilldown } from "@/lib/drilldown";
 import { responseDrilldown, staleDrilldown } from "@/lib/conversations";
 import { keywordDrilldown } from "@/lib/messaging";
 import { callsDrilldown } from "@/lib/repCalls";
@@ -33,6 +33,8 @@ export async function GET(req: Request): Promise<NextResponse> {
         ? await milestoneDrilldown(sp.get("key") ?? "", range)
         : kind === "rep"
           ? await repDrilldown(sp.get("user") ?? "", range, month)
+          : kind === "teamSubs"
+            ? await teamSubmissionsDrilldown(range)
           : kind === "calls"
             ? callsDrilldown(sp.get("user") ?? "", range)
             : kind === "stale"
@@ -56,7 +58,7 @@ export async function GET(req: Request): Promise<NextResponse> {
                               : kind === "won"
                                 ? wonDrilldown(sp.get("which") ?? "all", sp.get("arg") ?? "", sp.get("mode") === "period" ? "period" : "current", range)
                                 : undefined;
-    if (result === undefined) return NextResponse.json({ ok: false, error: "kind must be milestone, rep, calls, stale, response, keyword, appt, apptRep, apptOutcome, apptLost, apptNgt, leads, or won." }, { status: 400 });
+    if (result === undefined) return NextResponse.json({ ok: false, error: "kind must be milestone, rep, teamSubs, calls, stale, response, keyword, appt, apptRep, apptOutcome, apptLost, apptNgt, leads, or won." }, { status: 400 });
     if (result === null) return NextResponse.json({ ok: false, error: "Unknown milestone or user." }, { status: 404 });
     return NextResponse.json(result);
   } catch (err) {

@@ -310,3 +310,13 @@ export async function repDrilldown(user: string, range: DateRange, month: DateRa
   const title = user === "others" ? "Other users, not sales reps" : (roster.byUserId.get(user)?.name ?? names.get(user) ?? user);
   return { ok: true, title, rows, count: rows.length, won, detailsNote, fetchedAt: new Date().toISOString() };
 }
+
+/** Every counted submission in the range, whoever it is credited to: the rows behind one bar of the admin Team pace chart (CA 101 plus every semester's IAU App Submitted, the same list as submissionLedger). */
+export async function teamSubmissionsDrilldown(range: DateRange): Promise<DrillResult | null> {
+  const ca = trackedMilestones().find((x) => x.key === CA101_KEY);
+  const iau = semesters().map((sem) => trackedMilestones().find((x) => x.key === sem.submittedKey)).filter((m): m is MilestoneMapping => m !== undefined);
+  if (!ca || iau.length === 0) return null;
+  const events = [ca, ...iau].flatMap((m) => countedEvents(m, range));
+  const { rows, detailsNote } = await enrich(events);
+  return { ok: true, title: "Team submissions", rows, count: rows.length, detailsNote, fetchedAt: new Date().toISOString() };
+}

@@ -6685,3 +6685,194 @@ tr:hover .lb-viewas,
   background: var(--accent-yellow);
   border-color: var(--accent-yellow);
 }
+
+/* =====================================================================
+   Team pace card (admin Submissions band, 2026-12-09): per-rep mini bars
+   and the comparison chart's toggle, legend and stacked bars. Reuses the
+   rep weekly chart's axis / goal / label / trend / tooltip classes.
+   ===================================================================== */
+.tp-reps {
+  margin-top: var(--s-4);
+  display: grid;
+  gap: 8px;
+}
+
+.tp-reps > .kpi-notes-title {
+  margin-bottom: 2px;
+}
+
+.tp-rep {
+  display: grid;
+  grid-template-columns: minmax(130px, 190px) minmax(0, 1fr) auto;
+  gap: var(--s-3);
+  align-items: center;
+  font-size: 13px;
+}
+
+.tp-rep-name {
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tp-rep-name .plan-label {
+  display: inline;
+  margin-left: 6px;
+}
+
+.tp-rep .me-bar {
+  height: 8px;
+}
+
+.tp-rep-num {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  min-width: 150px;
+  text-align: right;
+}
+
+.tp-rep-num b {
+  color: var(--text-primary);
+}
+
+.tp-rep-pace {
+  display: inline-block;
+  margin-left: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.tp-rep-pace.is-ok {
+  color: var(--status-good);
+}
+
+.tp-rep-pace.is-behind {
+  color: var(--status-warn);
+}
+
+.tp-rep-pace.is-none {
+  color: var(--text-secondary);
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.tp-chart-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  flex-wrap: wrap;
+  margin-bottom: var(--s-2);
+}
+
+.tp-toggle {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: var(--r-btn);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.tp-pills {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.tp-legend {
+  font-size: 12px;
+  color: var(--text-secondary);
+  align-items: center;
+}
+
+.tp-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.tp-swatch-goal {
+  width: 16px !important;
+  height: 0 !important;
+  border-top: 2px dashed var(--text-secondary);
+  border-radius: 0 !important;
+  background: transparent !important;
+}
+
+.tp-bar .tp-seg {
+  transition: transform 160ms ease, filter 160ms ease;
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+}
+
+.tp-bar.is-hot .tp-seg,
+.tp-bar:focus-visible .tp-seg {
+  filter: brightness(1.18) saturate(1.1);
+  transform: translateY(-4px);
+}
+
+.tp-bar.is-partial .tp-seg {
+  opacity: 0.75;
+}
+
+.tp-bar.is-na {
+  cursor: default;
+}
+
+.tp-na {
+  fill: none;
+  stroke: var(--border-strong);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+}
+
+.tp-zero {
+  fill: var(--border-strong);
+}
+
+.tp-bar.is-current .tp-seg {
+  stroke: var(--text-primary);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+}
+
+.tp-partial-label {
+  fill: var(--text-secondary);
+  font-style: italic;
+}
+
+@media (max-width: 760px) {
+  .tp-rep {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+
+  .tp-rep-num {
+    text-align: left;
+    min-width: 0;
+  }
+}
+
+.tp-goal {
+  fill: none;
+}
+
+@media (max-width: 640px) {
+  .tp-chart .me-weekchart-wrap {
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .tp-chart .tp-svg {
+    min-width: 760px;
+  }
+}
