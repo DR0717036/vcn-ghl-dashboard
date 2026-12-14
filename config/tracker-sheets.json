@@ -7,9 +7,10 @@
     "Michael Nieves": "Ll4hIijoZ5PscaEsqMpp",
     "Miguel": "zAScZsaQOAHdH4asBzY7",
     "William": "qpXxqyAmfmhYPvS1DvsE",
-    "Jorge A": "R8AguELhlH1L0Pfw8nEk"
+    "Jorge A": "R8AguELhlH1L0Pfw8nEk",
+    "Bryan Herrera": "npghsdDthQ5TcLkWJIwC"
   },
-  "ignoredTabs": ["Jesse", "Sebastian", "Bryan Herrera", "Legacy (Other Reps)", "Sync Log", "Lists"],
+  "ignoredTabs": ["Jesse", "Sebastian", "Legacy (Other Reps)", "Sync Log", "Lists"],
   "notLoggedStages": ["No Submission", "Lost"],
   "dateToleranceDays": 3,
   "alerts": {

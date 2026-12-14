@@ -102,6 +102,20 @@
       "monthlyQuota": 20,
       "commissionPlan": "submission-retro",
       "photo": "reps/jorge-a.jpg"
+    },
+    {
+      "name": "Bryan Herrera",
+      "userId": "npghsdDthQ5TcLkWJIwC",
+      "email": "Hester23bryan@gmail.com",
+      "signInEmail": "hester23bryan@gmail.com",
+      "startDate": "2026-12-14",
+      "kpiMultiplier": 0.5,
+      "monthlyQuota": 12,
+      "goalOverrides": {
+        "programSubmissions": 3
+      },
+      "commissionPlan": "per-won-flat",
+      "photo": "reps/bryan-herrera.jpg"
     }
   ]
 }

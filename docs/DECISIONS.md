@@ -1755,3 +1755,25 @@ the build brief. Newest at the bottom. Each entry has the date it was decided.
     (the rates in force at its end), so earlier weeks still read 33 in the
     tooltip while the line shows 26. The rendered page carries the drawn
     goal as `data-team-goal-line`. Nothing here touches GHL.
+
+103. **New rep Bryan Herrera (owner request 2026-12-14).** Added to
+    config/sales-reps.json with startDate 2026-12-14, matched to the GHL
+    user "Bryan Herrera" (userId npghsdDthQ5TcLkWJIwC, the only user of that
+    name in GHL's user list; the address on the GHL record is the same
+    Gmail address he signs in with — the match was confirmed by the owner).
+    Part-time (kpiMultiplier 0.5) with an explicit weekly submissions goal of
+    3 and a monthly quota of 12, the same shape as Sam R.; commission plan
+    per-won-flat ($250 per won opportunity, submissions do not pay);
+    commission-only, so no entry in config/payroll.json basePay (an unlisted
+    rep gets no base invoice by that file's rule); photo path
+    reps/bryan-herrera.jpg set now so dropping the file in later shows it,
+    with initials until then; sign-in with his Gmail address, landing on
+    /me like every rep. Everything else follows from the roster: his first
+    month is pro-rated to the days on the team (December: 12 × 18/31 = 7),
+    weeks before his start are not judged (not missed) on his streak, he
+    joins the team weekly goal (29 from the week of Dec 14) and the team
+    monthly quota (111 for December with the pro-rated 7; 116 from January),
+    the weekly and midweek reports, both bounties, Rep Performance, Team
+    pace and the leaderboards. Tracker sheet: his "Bryan Herrera" tab moved
+    from ignoredTabs to tabs in config/tracker-sheets.json, so the daily
+    cross-check now compares it. Nothing here touches GHL.
