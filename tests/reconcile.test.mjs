@@ -156,6 +156,50 @@ describe("admin Team pace card = Program Submissions table = its own bars and dr
   }
 });
 
+describe("Marketing page (Meta ads) = dashboard counts (New Leads, Appointments Booked, Program Submissions, Became Won) and its own rows", () => {
+  for (const key of RANGES) {
+    test(key, async () => {
+      const r = reports[key];
+      assert.ok(r, `no report for ${key}`);
+      const m = r.marketing;
+      assert.ok(m, "no Marketing check in the report");
+      console.log(`\n  ${r.label} · Marketing: leads ${m.leads.page}/${num(m.leads.dashboard)} · appts ${m.appointments.page}/${num(m.appointments.dashboard)} · subs ${m.submissions.page}/${num(m.submissions.dashboard)} · won ${m.enrollments.page}/${num(m.enrollments.dashboard)} · spend ${usd(Math.round(m.spend.campaigns))} (accounts ${usd(Math.round(m.spend.accounts))}) · mapped subs ${m.mapped.submissions} · pages ${m.accounts.map((a) => `${a.label} ${usd(Math.round(a.spend))}`).join(", ") || "none"}`);
+      assert.deepEqual(m.diffs, [], `Marketing · ${r.label}: ${m.diffs.join("; ")}`);
+      if (PAGE_RANGES.includes(key)) {
+        // The rendered page carries the same figures: each campaign row and the mapped total; the funnel headline; the drilldown behind the mapped submissions.
+        const page = await get(`/marketing?range=${key}`, admin);
+        assert.equal(page.status, 200, `Marketing page answered ${page.status}`);
+        for (const g of m.groups) {
+          const id = g.key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          const row = page.text.match(new RegExp(`data-mkt-group="${id}"[^>]*data-mkt-g-spend="([\\d.]+)"[^>]*data-mkt-g-leads="(\\d+)"[^>]*data-mkt-g-appts="(\\d+)"[^>]*data-mkt-g-subs="(\\d+)"[^>]*data-mkt-g-won="(\\d+)"`));
+          assert.ok(row, `${g.label}: no funnel row in the Marketing page HTML`);
+          assert.equal(Number(row[1]), Number(g.spend.toFixed(2)), `${g.label} · ${r.label}: page spend ${row[1]}, function ${g.spend.toFixed(2)}`);
+          assert.equal(Number(row[2]), g.leads, `${g.label} · ${r.label}: page leads ${row[2]}, function ${g.leads}`);
+          assert.equal(Number(row[3]), g.appointments, `${g.label} · ${r.label}: page appointments ${row[3]}, function ${g.appointments}`);
+          assert.equal(Number(row[4]), g.submissions, `${g.label} · ${r.label}: page submissions ${row[4]}, function ${g.submissions}`);
+          assert.equal(Number(row[5]), g.enrollments, `${g.label} · ${r.label}: page enrollments ${row[5]}, function ${g.enrollments}`);
+        }
+        assert.equal(attr(page.text, /data-mkt-funnel-subs="(\d*)"/, "Marketing funnel submissions"), m.mapped.submissions, `Marketing · ${r.label}: funnel headline submissions differ from the mapped total`);
+        assert.equal(attr(page.text, /data-mkt-funnel-won="(\d*)"/, "Marketing funnel enrollments"), m.mapped.enrollments, `Marketing · ${r.label}: funnel headline enrollments differ from the mapped total`);
+        const spendHook = page.text.match(/data-mkt-funnel-spend="([\d.]+)"/);
+        assert.ok(spendHook, "no funnel spend hook");
+        assert.equal(Number(spendHook[1]), Number(m.mapped.spend.toFixed(2)), `Marketing · ${r.label}: funnel headline spend ${spendHook[1]}, function ${m.mapped.spend.toFixed(2)}`);
+        // The page rows (ad accounts) on the rendered page carry the same spend and Meta leads.
+        for (const a of m.accounts) {
+          const id = a.masked.split("").map((ch) => (/[.*+?^${}()|[\]\\]/.test(ch) ? "\\" + ch : ch)).join("");
+          const row = page.text.match(new RegExp(`data-mkt-account="${id}"[^>]*data-mkt-a-spend="([\\d.]+)"[^>]*data-mkt-a-leads="(\\d+)"`));
+          assert.ok(row, `${a.label}: no page row in the Marketing page HTML`);
+          assert.equal(Number(row[1]), Number(a.spend.toFixed(2)), `${a.label} · ${r.label}: page spend ${row[1]}, function ${a.spend.toFixed(2)}`);
+          assert.equal(Number(row[2]), a.metaLeads, `${a.label} · ${r.label}: page Meta leads ${row[2]}, function ${a.metaLeads}`);
+        }
+        const d = await get(`/api/drilldown?kind=meta&which=subs&group=mapped&range=${key}`, admin);
+        assert.equal(d.status, 200, d.text.slice(0, 300));
+        assert.equal(d.json?.count, m.mapped.submissions, `Marketing · ${r.label}: the mapped submissions drilldown lists ${d.json?.count} rows, the page ${m.mapped.submissions}`);
+      }
+    });
+  }
+});
+
 describe("rendered admin page = rendered /me (HTML hooks)", () => {
   for (const key of PAGE_RANGES) {
     test(key, async () => {

@@ -475,6 +475,86 @@ export function getDb(): DatabaseSync {
       triggered_by TEXT
     );
     CREATE UNIQUE INDEX IF NOT EXISTS tracker_alert_once ON tracker_alert_sends(day) WHERE kind = 'scheduled';
+
+    -- Meta ads (owner request 2026-12-14; docs/DECISIONS.md #104). Read-only copies of the ad
+    -- accounts, their campaigns / ad sets / ads (with the creative's thumbnail) and the daily
+    -- insights per object. Nothing here is ever written back to Meta.
+    CREATE TABLE IF NOT EXISTS meta_accounts (
+      id             TEXT PRIMARY KEY,   -- act_<number>
+      name           TEXT,
+      currency       TEXT,
+      timezone       TEXT,
+      account_status INTEGER,
+      last_seen_at   TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS meta_campaigns (
+      id               TEXT PRIMARY KEY,
+      account_id       TEXT NOT NULL,
+      name             TEXT,
+      status           TEXT,
+      effective_status TEXT,
+      objective        TEXT,
+      created_time     TEXT,
+      updated_time     TEXT,
+      daily_budget     REAL,
+      lifetime_budget  REAL,
+      last_seen_at     TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS meta_adsets (
+      id               TEXT PRIMARY KEY,
+      account_id       TEXT NOT NULL,
+      campaign_id      TEXT,
+      name             TEXT,
+      status           TEXT,
+      effective_status TEXT,
+      daily_budget     REAL,
+      lifetime_budget  REAL,
+      created_time     TEXT,
+      updated_time     TEXT,
+      last_seen_at     TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS meta_ads (
+      id               TEXT PRIMARY KEY,
+      account_id       TEXT NOT NULL,
+      campaign_id      TEXT,
+      adset_id         TEXT,
+      name             TEXT,
+      status           TEXT,
+      effective_status TEXT,
+      creative_id      TEXT,
+      creative_name    TEXT,
+      thumbnail_url    TEXT,
+      image_url        TEXT,
+      title            TEXT,
+      body             TEXT,
+      created_time     TEXT,
+      updated_time     TEXT,
+      last_seen_at     TEXT NOT NULL
+    );
+    -- One row per object per day (Meta's day in the ad account's timezone), per level.
+    CREATE TABLE IF NOT EXISTS meta_insights (
+      level         TEXT NOT NULL,      -- account | campaign | adset | ad
+      object_id     TEXT NOT NULL,
+      day           TEXT NOT NULL,      -- YYYY-MM-DD
+      account_id    TEXT NOT NULL,
+      campaign_id   TEXT,
+      adset_id      TEXT,
+      ad_id         TEXT,
+      spend         REAL NOT NULL DEFAULT 0,
+      impressions   INTEGER NOT NULL DEFAULT 0,
+      clicks        INTEGER NOT NULL DEFAULT 0,
+      link_clicks   INTEGER NOT NULL DEFAULT 0,
+      reach         INTEGER NOT NULL DEFAULT 0,
+      frequency     REAL,
+      leads         INTEGER NOT NULL DEFAULT 0,   -- the configured lead action type (default 'lead' = forms + pixel)
+      leads_onsite  INTEGER NOT NULL DEFAULT 0,   -- onsite_conversion.lead_grouped (On-Facebook forms)
+      leads_offsite INTEGER NOT NULL DEFAULT 0,   -- offsite_conversion.fb_pixel_lead (website pixel)
+      actions       TEXT,                         -- JSON: every action_type and value Meta returned
+      fetched_at    TEXT NOT NULL,
+      PRIMARY KEY (level, object_id, day)
+    );
+    CREATE INDEX IF NOT EXISTS meta_insights_day ON meta_insights(level, day);
+    CREATE INDEX IF NOT EXISTS meta_insights_campaign ON meta_insights(level, campaign_id, day);
   `);
   // Columns added after the table existed (SQLite has no ADD COLUMN IF NOT EXISTS).
   ensureColumn(db, "contacts", "email", "TEXT");

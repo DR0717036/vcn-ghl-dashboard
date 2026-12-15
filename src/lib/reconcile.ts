@@ -21,6 +21,9 @@ import { computeSubmissions } from "@/lib/submissions";
 import { computeTeamPace, type PacePeriod } from "@/lib/teamPace";
 import { computeWonCard, semesterWonStage, type WonCardResult } from "@/lib/wonCards";
 import { computeCurrentPrograms, computeHeadline, wonOpps } from "@/lib/wonRow";
+import { computeStatusCards } from "@/lib/appointments";
+import { groupsFor, NO_GROUP } from "@/lib/marketing/data";
+import { kpiNewLeads } from "@/lib/metrics";
 import type { Rep } from "@/lib/reps";
 import type { DateRange } from "@/lib/dates";
 import type { Semester } from "@/lib/mapping-config";
@@ -80,6 +83,65 @@ export interface TeamPaceCheck {
   diffs: string[];
 }
 
+/** The Marketing page (Meta ads) against the dashboard's own GHL counts for the range: the campaign rows plus "No campaign" must add up to the New Leads card, the Appointments Booked card, the Program Submissions team total and the Became Won During Period count. Spend is checked against Meta's own account-level total. */
+export interface MarketingCheck {
+  leads: { page: number; dashboard: number | null };
+  appointments: { page: number; dashboard: number | null };
+  submissions: { page: number; dashboard: number | null };
+  enrollments: { page: number; dashboard: number | null };
+  /** Spend by campaign row summed (mapped plus unmapped) and Meta's account-level spend for the same days; a small gap is normal (Meta rounds each level separately). */
+  spend: { campaigns: number; accounts: number };
+  groups: { key: string; label: string; spend: number; leads: number; appointments: number; submissions: number; enrollments: number }[];
+  mapped: { spend: number; leads: number; appointments: number; submissions: number; enrollments: number };
+  /** The Meta side by ad account (page): campaign-level spend summed per account, Meta's own account-level spend, Meta leads. */
+  accounts: { masked: string; label: string; campaign: string | null; spend: number; accountSpend: number; metaLeads: number }[];
+  /** Unmapped campaigns sitting in an account that has a default campaign (must be 0). */
+  unmappedInConnected: number;
+  diffs: string[];
+}
+
+function marketingCheck(range: DateRange, subsTotal: number | null): MarketingCheck {
+  const g = groupsFor(range.start, range.end);
+  const diffs: string[] = [];
+  const leadsCard = kpiNewLeads(range).value;
+  const booked = computeStatusCards(range).booked.split.total;
+  const wonCount = computeHeadline(wonOpps("period", range), "period", range).total.count;
+  const cmp = (what: string, page: number, dashboard: number | null) => {
+    if (dashboard !== null && page !== dashboard) diffs.push(`${what}: Marketing page ${page} · dashboard ${dashboard}`);
+  };
+  cmp("leads created", g.all.leads, leadsCard);
+  cmp("appointments booked", g.all.appointments, booked);
+  cmp("submissions", g.all.submissions, subsTotal);
+  cmp("enrollments (won in period)", g.all.enrollments, wonCount);
+  // The rows add up to the totals the page shows (exclusive groups).
+  const sum = (f: (r: (typeof g.rows)[number]) => number) => g.rows.reduce((s, r) => s + f(r), 0);
+  if (sum((r) => r.ghl.leads) !== g.all.leads) diffs.push(`campaign rows' leads (${sum((r) => r.ghl.leads)}) do not add up to the total (${g.all.leads})`);
+  if (sum((r) => r.ghl.submissions) !== g.all.submissions) diffs.push(`campaign rows' submissions (${sum((r) => r.ghl.submissions)}) do not add up to the total (${g.all.submissions})`);
+  if (sum((r) => r.ghl.enrollments) !== g.all.enrollments) diffs.push(`campaign rows' enrollments (${sum((r) => r.ghl.enrollments)}) do not add up to the total (${g.all.enrollments})`);
+  const mappedSubs = g.rows.filter((r) => r.mapped).reduce((s, r) => s + r.ghl.submissions, 0);
+  if (mappedSubs !== g.mapped.ghl.submissions) diffs.push(`mapped submissions ${g.mapped.ghl.submissions} differ from the mapped rows' sum ${mappedSubs}`);
+  if (Math.abs(g.all.spend - g.accountSpend) > Math.max(1, g.accountSpend * 0.01)) diffs.push(`campaign-level spend ${g.all.spend.toFixed(2)} differs from Meta's account-level spend ${g.accountSpend.toFixed(2)} by more than 1%`);
+  // The page rows: each account's campaigns add up to Meta's account-level figure, and the pages add up to all campaign spend and Meta leads.
+  const pageSpend = g.accounts.reduce((s, a) => s + a.meta.spend, 0);
+  const pageLeads = g.accounts.reduce((s, a) => s + a.meta.leads, 0);
+  if (Math.abs(pageSpend - g.all.spend) > 0.01) diffs.push(`page rows' spend ${pageSpend.toFixed(2)} does not add up to campaign spend ${g.all.spend.toFixed(2)}`);
+  if (pageLeads !== g.all.metaLeads) diffs.push(`page rows' Meta leads ${pageLeads} do not add up to the campaigns' ${g.all.metaLeads}`);
+  for (const a of g.accounts) if (Math.abs(a.meta.spend - a.accountSpend) > Math.max(1, a.accountSpend * 0.01)) diffs.push(`${a.label}: its campaigns' spend ${a.meta.spend.toFixed(2)} differs from Meta's account-level spend ${a.accountSpend.toFixed(2)} by more than 1%`);
+  if (g.unmappedInConnected > 0) diffs.push(`${g.unmappedInConnected} unmapped campaign(s) in an ad account that has a default campaign`);
+  return {
+    leads: { page: g.all.leads, dashboard: leadsCard },
+    appointments: { page: g.all.appointments, dashboard: booked },
+    submissions: { page: g.all.submissions, dashboard: subsTotal },
+    enrollments: { page: g.all.enrollments, dashboard: wonCount },
+    spend: { campaigns: g.all.spend, accounts: g.accountSpend },
+    groups: g.rows.map((r) => ({ key: r.key, label: r.label, spend: r.meta.spend, leads: r.ghl.leads, appointments: r.ghl.appointments, submissions: r.ghl.submissions, enrollments: r.ghl.enrollments })),
+    mapped: { spend: g.mapped.meta.spend, leads: g.mapped.ghl.leads, appointments: g.mapped.ghl.appointments, submissions: g.mapped.ghl.submissions, enrollments: g.mapped.ghl.enrollments },
+    accounts: g.accounts.map((a) => ({ masked: a.masked, label: a.label, campaign: a.groupKey, spend: a.meta.spend, accountSpend: a.accountSpend, metaLeads: a.meta.leads })),
+    unmappedInConnected: g.unmappedInConnected,
+    diffs,
+  };
+}
+
 export interface ReconcileReport {
   range: ReconcileRange;
   label: string;
@@ -90,6 +152,8 @@ export interface ReconcileReport {
   won: WonCheck[];
   /** This Month and This Week only; null for the other ranges. */
   teamPace: TeamPaceCheck | null;
+  /** The Marketing page against the dashboard's own counts (every range). */
+  marketing: MarketingCheck;
   allMatch: boolean;
 }
 
@@ -268,5 +332,7 @@ export function reconcile(key: ReconcileRange, now: Date = new Date()): Reconcil
 
   const won = wonChecks(range, roster);
   const teamPace = isMonth || isWeek ? teamPaceCheck(key, now, commission, subs.value, subs.rows, roster) : null;
-  return { range: key, label: range.label, asOf: coverage().lastCoreSyncOkAt ?? null, rows, won, teamPace, allMatch: rows.every((r) => r.diffs.length === 0) && won.every((w) => w.diffs.length === 0) && (teamPace?.diffs.length ?? 0) === 0 };
+  const marketing = marketingCheck(range, subs.value);
+  void NO_GROUP;
+  return { range: key, label: range.label, asOf: coverage().lastCoreSyncOkAt ?? null, rows, won, teamPace, marketing, allMatch: rows.every((r) => r.diffs.length === 0) && won.every((w) => w.diffs.length === 0) && (teamPace?.diffs.length ?? 0) === 0 && marketing.diffs.length === 0 };
 }

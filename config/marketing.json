@@ -1,0 +1,79 @@
+{
+  "_comment": "Marketing page (Meta ads) settings (owner request 2026-12-14, mapping corrected 2026-12-15; docs/DECISIONS.md #104, #105). Meta is READ-ONLY: the dashboard only reads insights, campaigns, ad sets, ads and creatives; nothing is ever written to Meta. The access token and the ad account ids live only in .env (META_ACCESS_TOKEN, META_AD_ACCOUNT_IDS), never here. apiVersion: the Graph API version in every URL (v27.0 was the latest on 2026-12-14). sync: every 15 minutes after the GHL sync; rereadDays = how many past days are re-read every run because Meta revises recent days (late attribution); backfillMonths = how far back the first runs load, in windows of backfillWindowDays, at most backfillWindowsPerRun windows per run (resumes where it stopped); rateLimitPausePct = stop the run when Meta's usage header for ads_insights reaches this percentage. accounts: the connected ad accounts, each named by the LAST FOUR DIGITS of its act_ id (suffix; the full id stays in .env), with the label shown on the page (the Facebook page the account advertises) and the default campaign (a key from 'campaigns') every Meta campaign in that account belongs to unless a campaign name pattern says otherwise. campaigns: the marketing campaigns ('groups') GHL contacts are attributed to — tags = GHL contact tags (lowercase) that mark a contact as coming from the campaign; sources = GHL contact source values (case-insensitive) that do the same; pattern = an optional case-insensitive regular expression tested against Meta campaign names (leave it empty for a campaign whose ad account is not connected, so no Meta campaign can map to it). A contact belongs to the first entry (in this order) whose tags or sources it carries. A Meta campaign belongs to the first entry whose pattern matches its name; failing that, to its ad account's default campaign; failing that, to the first entry whose pattern matches the names and text of its ad sets and ads (the tables say 'by ad text'); a Meta campaign matching nothing is listed as unmapped on the page and left out of every cost figure. Campaigns with no Meta mapping (no pattern, no account default) still show their GHL outcomes on the page, marked 'no ad account connected', and are left out of the Meta totals and costs. leadActionType: the Meta action type counted as a lead ('lead' = On-Facebook forms plus website pixel leads, i.e. both lead flows). trend: weeks shown on the spend vs submissions chart. alerts: compareDays = the window (days ending yesterday) compared with the same number of days before it; spendUpPct and submissionsDownPct together = 'spend up, submissions down'; cplSpikePct = cost per lead up by this much; notSpendingDays = an account with an active campaign and no spend for this many days; minSpend = a window must have at least this much spend to be judged. Edit this file, not the code; the server re-reads it on each request.",
+  "enabled": true,
+  "apiVersion": "v27.0",
+  "sync": {
+    "rereadDays": 3,
+    "backfillMonths": 12,
+    "backfillWindowDays": 31,
+    "backfillWindowsPerRun": 6,
+    "rateLimitPausePct": 90
+  },
+  "accounts": [
+    {
+      "suffix": "1998",
+      "label": "Cyber Careers Network page",
+      "campaign": "vcn"
+    },
+    {
+      "suffix": "8083",
+      "label": "Veteran Careers Network page",
+      "campaign": "vcn"
+    }
+  ],
+  "campaigns": [
+    {
+      "key": "ccusa",
+      "label": "CCUSA",
+      "pattern": "",
+      "tags": [
+        "ccusa26",
+        "ccusa",
+        "ccusa25",
+        "ccnusa"
+      ],
+      "sources": [
+        "CCUSA26",
+        "CCUSA"
+      ]
+    },
+    {
+      "key": "vcn",
+      "label": "VCN",
+      "pattern": "vcn|veteran ?careers|g\\.?i\\.? ?bill",
+      "tags": [
+        "vcn26",
+        "vcn26 referral"
+      ],
+      "sources": [
+        "VCN26",
+        "VCN"
+      ]
+    },
+    {
+      "key": "missioncyber",
+      "label": "Mission Cyber",
+      "pattern": "",
+      "tags": [
+        "missioncyber",
+        "missoncyber"
+      ],
+      "sources": [
+        "Missioncyber",
+        "Mission Cyber"
+      ]
+    }
+  ],
+  "leadActionType": "lead",
+  "trend": {
+    "weeks": 12
+  },
+  "alerts": {
+    "compareDays": 7,
+    "spendUpPct": 20,
+    "submissionsDownPct": 20,
+    "cplSpikePct": 50,
+    "notSpendingDays": 2,
+    "minSpend": 50
+  }
+}

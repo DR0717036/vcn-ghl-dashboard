@@ -28,6 +28,12 @@ import RefreshButton from "./RefreshButton";
 import { trackerConfig } from "@/lib/tracker/config";
 import { latestTrackerCheck, latestTrackerChecks } from "@/lib/tracker/run";
 import { latestTrackerAlertSends, nextAlertAt } from "@/lib/tracker/alerts";
+import MetaSyncButton from "./MetaSyncButton";
+import { accountLabel, describeMetaEnv, maskAccountId } from "@/lib/meta/env";
+import { metaUsage } from "@/lib/meta/http";
+import { backfillStateFor, META_SYNC_KIND, metaPausedUntil } from "@/lib/meta/sync";
+import { metaAccountsList, metaCounts } from "@/lib/meta/store";
+import { accountConfig, groupForAccount, marketingConfig } from "@/lib/marketing/config";
 
 const TZ = mappingConfig.timezone;
 const fmtDateTime = new Intl.DateTimeFormat("en-US", { timeZone: TZ, dateStyle: "medium", timeStyle: "short" });
@@ -136,6 +142,16 @@ export default async function MappingPanel() {
   const trackerChecks = latestTrackerChecks(6);
   const trackerSends = latestTrackerAlertSends(10);
   const trackerNext = nextAlertAt(new Date());
+  // Meta ads sync (config/marketing.json): secrets present (never shown), accounts, history loaded, the run log.
+  const metaEnv = describeMetaEnv();
+  const metaCfg = marketingConfig();
+  const metaRuns = latestSyncRuns(META_SYNC_KIND, 6);
+  const metaOkAt = getState("meta:last_ok_at");
+  const metaPaused = metaPausedUntil();
+  const metaStats = metaCounts();
+
+  const metaAccounts = metaAccountsList().map((a) => ({ ...a, masked: maskAccountId(a.id), backfill: backfillStateFor(a.id), page: accountConfig(a.id, metaCfg), pageCampaign: groupForAccount(a.id, metaCfg)?.label ?? null }));
+  const metaUse = metaUsage();
   const reportNow = new Date();
   const nextWeekly = nextScheduledInstant(reportNow, reportCfg).toISOString();
   const nextMidweek = nextScheduledInstant(reportNow, reportCfg.midweek).toISOString();
@@ -528,6 +544,98 @@ export default async function MappingPanel() {
       </section>
 
       {/* ---- Endpoint access ---- */}
+      <section className="card" id="meta">
+        <h2>Meta ads sync (Marketing page)</h2>
+        <p className="note">
+          Read-only: the dashboard reads the ad accounts&apos; campaigns, ad sets, ads and daily insights every 15 minutes after the GHL sync and never
+          writes to Meta. The last {metaCfg.sync.rereadDays} days are re-read each run because Meta revises recent days; history is loaded back
+          {" "}{metaCfg.sync.backfillMonths} months in windows of {metaCfg.sync.backfillWindowDays} days, {metaCfg.sync.backfillWindowsPerRun} windows per run, resuming where it stopped.
+          Which Meta campaign belongs to which marketing campaign is config/marketing.json.
+        </p>
+        <div className="status-bar">
+          <span>
+            <b>Secrets:</b>{" "}
+            {metaEnv.configured ? (
+              <span className="pill pill-ok">set (token {metaEnv.tokenLength} characters, {metaEnv.accounts} account{metaEnv.accounts === 1 ? "" : "s"})</span>
+            ) : (
+              <span className="pill pill-warn">missing: META_ACCESS_TOKEN / META_AD_ACCOUNT_IDS</span>
+            )}
+          </span>
+          <span>
+            <b>Last successful run:</b> {when(metaOkAt)}
+          </span>
+          <span>
+            <b>Loaded:</b> {num(metaStats.campaigns)} campaigns, {num(metaStats.adsets)} ad sets, {num(metaStats.ads)} ads, {num(metaStats.insightRows)} daily rows
+            {metaStats.earliestDay ? ` (${metaStats.earliestDay} to ${metaStats.latestDay})` : ""}
+          </span>
+          {metaPaused ? (
+            <span>
+              <span className="pill pill-warn">paused</span> until {when(metaPaused)} (Meta rate limit)
+            </span>
+          ) : null}
+          {metaUse.length > 0 ? (
+            <span>
+              <b>Meta usage:</b> {metaUse.map((u) => `${u.type} ${Math.max(u.callCount, u.totalCputime, u.totalTime)}%`).join(", ")} (of the rate limit, last reply)
+            </span>
+          ) : null}
+        </div>
+        {metaEnv.configured ? <MetaSyncButton /> : null}
+        {metaAccounts.length > 0 ? (
+          <table>
+            <thead>
+              <tr>
+                <th>Ad account</th>
+                <th>Page · default campaign (config/marketing.json)</th>
+                <th>Currency · timezone</th>
+                <th>History loaded from</th>
+                <th>Backfill</th>
+              </tr>
+            </thead>
+            <tbody>
+              {metaAccounts.map((a) => (
+                <tr key={a.masked}>
+                  <td>
+                    {accountLabel(a.name, a.id)}{accountLabel(a.name, a.id) !== a.masked ? <span className="note"> ({a.masked})</span> : null}
+                  </td>
+                  <td>{a.page ? <>{a.page.label} → {a.pageCampaign ?? <span className="pill pill-warn">no default campaign</span>}</> : <span className="pill pill-warn">not in config: campaigns map by name or ad text only</span>}</td>
+                  <td>
+                    {a.currency ?? "—"} · {a.timezone ?? "—"}
+                  </td>
+                  <td>{a.backfill?.earliest ?? "not started"}</td>
+                  <td>{a.backfill ? (a.backfill.doneAt ? <span className="pill pill-ok">complete</span> : <span className="pill pill-info">in progress, target {a.backfill.target}</span>) : "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <p className="note">No ad account has been read yet.</p>
+        )}
+        {metaRuns.length > 0 ? (
+          <table>
+            <thead>
+              <tr>
+                <th>Started</th>
+                <th>Duration</th>
+                <th>Result</th>
+                <th>What happened</th>
+              </tr>
+            </thead>
+            <tbody>
+              {metaRuns.map((r) => (
+                <tr key={r.id}>
+                  <td>{when(r.started_at)}</td>
+                  <td>{duration(r.started_at, r.finished_at)}</td>
+                  <td>{r.ok === 1 ? <span className="pill pill-ok">complete</span> : r.ok === 0 ? <span className="pill pill-warn">partial</span> : <span className="pill pill-info">running</span>}</td>
+                  <td className="note">{r.summary ?? "In progress."}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : (
+          <p className="note">No Meta sync has run yet.</p>
+        )}
+      </section>
+
       <section className="card">
         <h2>What the token can read</h2>
         <p className="note">

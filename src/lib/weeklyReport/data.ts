@@ -29,6 +29,10 @@ import { computeSubmissions } from "@/lib/submissions";
 import { CORE_SYNC_KIND, HISTORY_START } from "@/lib/sync/core";
 import { failedPhases, runningTooLong } from "@/lib/syncStatus";
 import { computeHeadline, wonOpps } from "@/lib/wonRow";
+import { computeMarketingAlerts } from "@/lib/marketing/alerts";
+import { marketingConfig } from "@/lib/marketing/config";
+import { groupsFor, type MarketingAlert } from "@/lib/marketing/data";
+import { metaConfigured } from "@/lib/meta/env";
 import { dashboardBaseUrl, weekRange, weeklyReportConfig } from "./config";
 
 export type Kind = "count" | "minutes" | "pct" | "usd";
@@ -149,6 +153,38 @@ export interface FinishData {
   reps: { userId: string; name: string; initials: string; photo: string | null; role: string; combined: FinishMetric; dials: FinishMetric; booked: FinishMetric }[];
 }
 
+/** The Marketing (Meta ads) section: the report week against the week before, mapped campaigns only (config/marketing.json). */
+export interface MarketingReport {
+  configured: boolean;
+  /** Last successful Meta sync (ISO). */
+  asOf: string | null;
+  spend: number;
+  prevSpend: number;
+  metaLeads: number;
+  prevMetaLeads: number;
+  ghlLeads: number;
+  prevGhlLeads: number;
+  appointments: number;
+  submissions: number;
+  prevSubmissions: number;
+  enrollments: number;
+  prevEnrollments: number;
+  oppValue: number;
+  commission: number;
+  cpl: number | null;
+  prevCpl: number | null;
+  cps: number | null;
+  prevCps: number | null;
+  cpe: number | null;
+  prevCpe: number | null;
+  roas: number | null;
+  groups: { label: string; spend: number; metaLeads: number; ghlLeads: number; appointments: number; submissions: number; enrollments: number; cpl: number | null; cps: number | null; cpe: number | null }[];
+  unmapped: { name: string; spend: number }[];
+  /** The Meta side by ad account (Facebook page); GHL outcomes are not split by page. */
+  pages: { label: string; campaign: string; spend: number; prevSpend: number; metaLeads: number; prevMetaLeads: number; cpl: number | null; prevCpl: number | null }[];
+  alerts: MarketingAlert[];
+}
+
 export interface Flag {
   level: "warn" | "bad" | "info";
   /** Two or three words naming the kind of flag ("Below goal", "Sync"). */
@@ -211,6 +247,7 @@ export interface WeeklyReportData {
   finish: FinishData;
   flags: Flag[];
   notes: string[];
+  marketing: MarketingReport;
 }
 
 const n = (v: number) => v.toLocaleString("en-US");
@@ -585,6 +622,44 @@ export function buildWeeklyReport(weekStart: Date, now: Date): WeeklyReportData 
   for (const h of headlines) if (h.unavailable) flags.push({ level: "info", label: "Unavailable", text: `${h.label}: unavailable. ${h.unavailable}` });
   if (subs.unmatchedReps.length > 0) flags.push({ level: "warn", label: "Rep mapping", text: `Configured reps not found among GHL users: ${subs.unmatchedReps.map((r) => r.name).join(", ")}.` });
 
+  // ---- marketing (Meta ads): the report week against the week before, mapped campaigns only ----
+  const mktCfg = marketingConfig();
+  const mktNow = groupsFor(week.start, week.end, mktCfg);
+  const mktPrev = groupsFor(week.prevStart, week.prevEnd, mktCfg);
+  const mktAlerts = metaConfigured() ? computeMarketingAlerts(now, mktCfg) : [];
+  const marketing: MarketingReport = {
+    configured: metaConfigured(),
+    asOf: getState("meta:last_ok_at") ?? null,
+    spend: mktNow.mapped.meta.spend,
+    prevSpend: mktPrev.mapped.meta.spend,
+    metaLeads: mktNow.mapped.meta.leads,
+    prevMetaLeads: mktPrev.mapped.meta.leads,
+    ghlLeads: mktNow.mapped.ghl.leads,
+    prevGhlLeads: mktPrev.mapped.ghl.leads,
+    appointments: mktNow.mapped.ghl.appointments,
+    submissions: mktNow.mapped.ghl.submissions,
+    prevSubmissions: mktPrev.mapped.ghl.submissions,
+    enrollments: mktNow.mapped.ghl.enrollments,
+    prevEnrollments: mktPrev.mapped.ghl.enrollments,
+    oppValue: mktNow.mapped.ghl.oppValue,
+    commission: mktNow.mapped.ghl.commission,
+    cpl: mktNow.mapped.cpl,
+    prevCpl: mktPrev.mapped.cpl,
+    cps: mktNow.mapped.cps,
+    prevCps: mktPrev.mapped.cps,
+    cpe: mktNow.mapped.cpe,
+    prevCpe: mktPrev.mapped.cpe,
+    roas: mktNow.mapped.roas,
+    groups: mktNow.rows.filter((g) => g.mapped).map((g) => ({ label: g.label, spend: g.meta.spend, metaLeads: g.meta.leads, ghlLeads: g.ghl.leads, appointments: g.ghl.appointments, submissions: g.ghl.submissions, enrollments: g.ghl.enrollments, cpl: g.cpl, cps: g.cps, cpe: g.cpe })),
+    unmapped: mktNow.unmapped.map((u) => ({ name: u.name, spend: u.spend })),
+    pages: mktNow.accounts.map((a) => {
+      const p = mktPrev.accounts.find((x) => x.masked === a.masked);
+      return { label: a.label, campaign: a.groupKey ? a.groupLabel : "no default", spend: a.meta.spend, prevSpend: p?.meta.spend ?? 0, metaLeads: a.meta.leads, prevMetaLeads: p?.meta.leads ?? 0, cpl: a.cpl, prevCpl: p?.cpl ?? null };
+    }),
+    alerts: mktAlerts,
+  };
+  for (const a of mktAlerts.filter((x) => x.level !== "info")) flags.push({ level: a.level, label: `Marketing · ${a.label}`, text: a.text });
+
   // ---- notes shown in the footer ----------------------------------------------------------
   notes.push(
     "Submissions count CA 101 submitted plus IAU App Submitted for every configured semester (the quota rule), once per contact, credited to the opportunity owner at the event.",
@@ -658,6 +733,7 @@ export function buildWeeklyReport(weekStart: Date, now: Date): WeeklyReportData 
     pipeline,
     trend,
     finish,
+    marketing,
     flags,
     bounties: bountiesFor(weekStart, now),
     notes,

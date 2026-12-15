@@ -657,7 +657,7 @@ export function computeSourceReport(leads: Lead[], by: "source" | "campaign"): S
 
 // ---- drilldowns ------------------------------------------------------------------------------------
 
-function leadRow(l: Lead, names: Map<string, string>, segments?: string[]): DrillRow {
+export function leadRow(l: Lead, names: Map<string, string>, segments?: string[]): DrillRow {
   return {
     contactId: l.id,
     opportunityId: l.opp?.id ?? l.id,

@@ -1777,3 +1777,113 @@ the build brief. Newest at the bottom. Each entry has the date it was decided.
     pace and the leaderboards. Tracker sheet: his "Bryan Herrera" tab moved
     from ignoredTabs to tabs in config/tracker-sheets.json, so the daily
     cross-check now compares it. Nothing here touches GHL.
+
+104. **Marketing page (Meta ads) — owner request 2026-12-14.** A new
+    admin-only page at /marketing (config/pages.json) that puts Meta ad
+    spend next to what it produced in GHL. **Meta is read-only, like GHL:**
+    src/lib/meta/http.ts has one function, a GET; src/lib/meta/read.ts
+    reads accounts, campaigns, ad sets, ads (with the creative's thumbnail)
+    and daily insights; nothing in the codebase can write to Meta. The
+    token (ads_read) and the ad account ids live only in .env as
+    META_ACCESS_TOKEN and META_AD_ACCOUNT_IDS; the Mapping page reports the
+    token's length and the account count, never the values, and account ids
+    are shown masked (act_…last4) everywhere, the first account's Meta
+    "name" being its numeric id. **Sync** (src/lib/meta/sync.ts): runs after
+    every 15-minute GHL sync, outside its phases so a Meta failure never
+    marks a GHL sync partial; per account it re-reads the objects, re-reads
+    the last 3 days of daily insights at every level (Meta revises recent
+    days as late attribution lands), and backfills history newest-first in
+    31-day windows, up to 6 windows a run, until 12 months back, resuming
+    from sync_state after a restart (the first local run loaded all 12
+    months in three runs at 7% of Meta's usage limit). Rate limits: the
+    X-Business-Use-Case-Usage header is read on every reply and the run
+    stops at 90%; a throttling error pauses the sync for the time Meta
+    reports. One sync_runs row per run (kind "meta"), shown on Settings ›
+    Mapping with a "Sync from Meta now" button (POST to this app's own
+    /api/admin/meta-sync). **Attribution** (config/marketing.json): each
+    entry is one marketing campaign ("group") with a name pattern for Meta
+    campaigns and the GHL tags and sources that mark a contact as coming
+    from it (ccusa26 / ccusa / ccusa25 / ccnusa; vcn26; missioncyber /
+    missoncyber, plus the matching sources). A contact belongs to the first
+    entry whose tag or source it carries, so the campaign rows plus "No
+    campaign" add up exactly to the dashboard's own totals, which the
+    reconcile check asserts. Meta campaigns matching no pattern are listed
+    as unmapped on the page and in the report and left out of every cost
+    figure. Lead flow (owner answer 2026-12-14): both Meta lead forms and
+    landing pages, so Meta leads are the umbrella "lead" action (forms plus
+    pixel leads) and GHL leads match by tag or source, either one. The
+    Meta campaign names carry no campaign marker ("New Leads Campaign -
+    Static", "LG Test | CA") while their ad set and ad text does ("Veterans:
+    Learn if You Qualify for Cyber Training", "Cyber Certs for Army
+    Soldiers"), so when no pattern matches the campaign name the first
+    pattern matching the campaign's ad set names, ad names, titles and
+    bodies decides, and the tables say "by ad text" for those rows. The
+    patterns shipped are the campaign markers only (ccusa / cc usa /
+    credential; vcn / veteran careers / GI Bill; cyber / mission), not the
+    program words army and veteran, which GHL also uses as program tags.
+    With these both campaigns delivering in December map to Mission Cyber,
+    which is also where GHL puts most of the month's leads; the owner
+    confirms or edits the patterns, and anything matching nothing stays
+    unmapped until assigned. **Page**
+    (src/app/marketing): overview tiles (spend; Meta leads vs GHL leads;
+    cost per lead, appointment, submission, enrollment; ROAS on Opportunity
+    Value; true cost incl. estimated rep commission, each rep's estimate
+    shared across campaigns by the rep's paying events), every count a
+    filter of the list the dashboard already counts (contacts created,
+    appointments booked, the submission ledger, first won transitions) with
+    drilldowns to the contacts; the funnel table by campaign with the cost
+    at each step; spend vs submissions by week (one chart, two axes, the
+    owner's wording); sortable campaign / ad set / ad tables with creative
+    thumbnails and "submissions per $1k" (the mapped campaign's figure,
+    marked * when several Meta campaigns share it, because GHL records the
+    campaign a contact came from, never the ad); lead quality by campaign
+    (% reached a tier, % booked, % submitted, % dead-end); alerts (spend up
+    while submissions down, cost-per-lead spike, no leads on spend, account
+    with an active campaign not spending, unmapped campaigns, sync stale or
+    paused) over the last 7 days ending yesterday against the 7 before,
+    thresholds in config/marketing.json. A campaign with GHL outcomes but no
+    spend in the range shows "—" for its costs, not $0. **Sunday report:**
+    new section "7 · Marketing (Meta ads)" (spend, leads Meta vs GHL, cost
+    per submission and enrollment with change pills, one row per campaign,
+    the unmapped list, the alerts); flags and tips moved to 8 and 9; the
+    warn/bad marketing alerts also appear under Flags. **Reconcile:**
+    /api/admin/reconcile carries a Marketing check for every range (rows add
+    up to the New Leads card, the Appointments Booked card, the Program
+    Submissions team total and the Became Won During Period count;
+    campaign-level spend within 1% of Meta's account-level spend) and
+    tests/reconcile.test.mjs fails if any differs or if the rendered page's
+    rows, funnel headline or mapped-submissions drilldown disagree. Nothing
+    here writes to GHL or Meta. The owner adds the two Meta variables on
+    the host before the deploy that carries this.
+
+105. **Marketing: campaigns map by ad account, pages as a breakdown (owner
+    correction 2026-12-15).** The two connected ad accounts (the Cyber Careers
+    Network page and the Veteran Careers Network page) both generate leads
+    tagged vcn26, so every Meta campaign in them belongs to VCN by default,
+    whatever its name or ad text says; CCUSA and Mission Cyber have no
+    connected ad account yet, so no Meta campaign can map to them. In
+    config/marketing.json an "accounts" list names each connected account by
+    the last four digits of its act_ id (the full ids stay in .env and are
+    never shown or committed), the Facebook page it advertises, and its
+    default campaign; a campaign entry's name pattern is now optional and
+    empty for CCUSA and Mission Cyber. A Meta campaign belongs to the first
+    campaign whose pattern matches its name, else to its account's default,
+    else by ad text (the earlier fallback, now only for accounts without a
+    default). Campaigns with no Meta mapping still show their GHL outcomes in
+    the funnel, marked "no ad account connected", and are left out of the
+    mapped total, the tiles, the trend and the alerts. The page (ad account)
+    is a breakdown of the Meta side only: a "By page" table under the funnel
+    (spend, share, impressions, clicks, CTR, CPM, CPC, Meta leads, cost per
+    Meta lead), the Spend / Leads / Cost per lead tiles split by page in
+    their details, a per-page cost-per-lead alert, a "By page" table in the
+    Sunday report, and the page label and default campaign on Settings ›
+    Mapping. GHL records the campaign tag, never the page, so appointments,
+    submissions and enrollments are not split by page and the page says so.
+    The reconcile check now also requires the page rows to add up to the
+    campaign spend and Meta leads, each account's campaigns to match Meta's
+    account-level spend within 1%, and no unmapped campaign in an account
+    that has a default. Since the morning of Dec 15 Meta answers every read
+    with "API access blocked" (code 200, subcode 5258005) for both accounts;
+    the sync records the failure, the page shows "last Meta attempt partial"
+    with the data loaded on Dec 14, and nothing in the dashboard changed on
+    Meta's side (reads only).

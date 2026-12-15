@@ -14,6 +14,7 @@ import { repAppointmentsDrilldown, statusCardDrilldown } from "@/lib/appointment
 import { lostDrilldown, ngtDrilldown, outcomeDrilldown } from "@/lib/appointmentOutcomes";
 import { leadsDrilldown } from "@/lib/leads";
 import { wonDrilldown } from "@/lib/wonRow";
+import { metaDrilldown } from "@/lib/marketing/drilldown";
 
 export const dynamic = "force-dynamic";
 
@@ -57,8 +58,10 @@ export async function GET(req: Request): Promise<NextResponse> {
                               ? leadsDrilldown(sp.get("which") ?? "all", sp.get("arg") ?? "", range)
                               : kind === "won"
                                 ? wonDrilldown(sp.get("which") ?? "all", sp.get("arg") ?? "", sp.get("mode") === "period" ? "period" : "current", range)
-                                : undefined;
-    if (result === undefined) return NextResponse.json({ ok: false, error: "kind must be milestone, rep, teamSubs, calls, stale, response, keyword, appt, apptRep, apptOutcome, apptLost, apptNgt, leads, or won." }, { status: 400 });
+                                : kind === "meta"
+                                  ? await metaDrilldown(sp.get("which") ?? "", sp.get("group") ?? "mapped", range)
+                                  : undefined;
+    if (result === undefined) return NextResponse.json({ ok: false, error: "kind must be milestone, rep, teamSubs, calls, stale, response, keyword, appt, apptRep, apptOutcome, apptLost, apptNgt, leads, won, or meta." }, { status: 400 });
     if (result === null) return NextResponse.json({ ok: false, error: "Unknown milestone or user." }, { status: 404 });
     return NextResponse.json(result);
   } catch (err) {

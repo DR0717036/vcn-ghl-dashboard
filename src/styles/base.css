@@ -6897,3 +6897,139 @@ tr:hover .lb-viewas,
     min-width: 760px;
   }
 }
+
+/* ---- Marketing page (Meta ads), owner request 2026-12-14 ---- */
+.mkt-alerts {
+  display: grid;
+  gap: var(--s-2);
+  margin: var(--s-3) 0 var(--s-2);
+}
+
+.mkt-alerts .callout {
+  margin: 0;
+}
+
+.mkt-tables-card {
+  display: block;
+}
+
+.mkt-table th.mkt-sort button {
+  all: unset;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: inherit;
+  color: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+}
+
+.mkt-table th.mkt-sort button:hover,
+.mkt-table th.mkt-sort.is-asc button,
+.mkt-table th.mkt-sort.is-desc button {
+  color: var(--accent-blue-text);
+}
+
+.band-light .mkt-table th.mkt-sort button:hover,
+.band-light .mkt-table th.mkt-sort.is-asc button,
+.band-light .mkt-table th.mkt-sort.is-desc button {
+  color: var(--accent-blue);
+}
+
+.mkt-sort-arrow {
+  font-size: 9px;
+  min-width: 9px;
+}
+
+.mkt-thumb-col {
+  width: 56px;
+}
+
+.mkt-thumb {
+  display: block;
+  width: 48px;
+  height: 48px;
+  border-radius: 6px;
+  object-fit: cover;
+  background: var(--surface-inset);
+}
+
+.mkt-thumb-none {
+  border: 1px dashed var(--border-strong);
+  background: transparent;
+}
+
+.mkt-ad-title {
+  font-weight: 500;
+}
+
+.mkt-funnel td.rep-name,
+.mkt-pages td.rep-name,
+.mkt-table td.rep-name {
+  min-width: 180px;
+  max-width: 320px;
+}
+
+.mkt-table td.rep-name b,
+.mkt-table td.note {
+  overflow-wrap: anywhere;
+}
+
+.mkt-funnel .kpi-details-btn::before,
+.mkt-pages .kpi-details-btn::before,
+.mkt-pages .kpi-details-btn,
+.mkt-funnel .kpi-details-btn {
+  font-variant-numeric: tabular-nums;
+}
+
+.mkt-pages .kpi-details-btn::before,
+.mkt-funnel .kpi-details-btn::before {
+  display: none;
+}
+
+.mkt-quality-charts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s-4);
+}
+
+@media (max-width: 900px) {
+  .mkt-quality-charts {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Marketing tables: natural column widths inside the horizontal scroller, so names are not clipped. */
+.mkt-funnel,
+.mkt-pages,
+.mkt-table,
+.mkt-unmapped,
+.mkt-quality {
+  table-layout: auto;
+  min-width: 1240px;
+}
+
+.mkt-unmapped,
+.mkt-quality {
+  min-width: 720px;
+}
+
+.mkt-funnel th:first-child,
+.mkt-funnel td:first-child,
+.mkt-table th:first-child,
+.mkt-table td:first-child {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  padding-right: var(--s-3);
+}
+
+.mkt-funnel th,
+.mkt-table th {
+  white-space: nowrap;
+}
+
+.mkt-pages td.rep-name {
+  max-width: 420px;
+}

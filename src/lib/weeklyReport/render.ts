@@ -5,7 +5,7 @@
 // the trend commentary, the projections wording, and the three tips.
 
 import { fmtDateTime } from "@/lib/dates";
-import { fmtValue, type Flag, type Headline, type Kind, type RepRow, type WeeklyReportData } from "./data";
+import { fmtValue, type Flag, type Headline, type Kind, type MarketingReport, type RepRow, type WeeklyReportData } from "./data";
 import type { ChartRef } from "./charts";
 import type { ReportTheme } from "./config";
 import type { MidweekNarrative, Narrative } from "./narrative";
@@ -493,6 +493,43 @@ function repCard(r: RepRow, compact: boolean): string {
 const FLAG_ORDER = { bad: 0, warn: 1, info: 2 } as const;
 
 /** Flag cards, red first, then yellow, then notes; a short bold label before each sentence. */
+/** The Marketing section body: four headline figures with change pills, one row per mapped campaign, the unmapped list, and the Meta alerts. */
+function marketingHtml(m: MarketingReport): string {
+  if (!m.configured) return paragraph("Meta is not connected on this server (META_ACCESS_TOKEN / META_AD_ACCOUNT_IDS), so spend and cost figures are unavailable. GHL figures by campaign are on the Marketing page.");
+  if (!m.asOf) return paragraph("No Meta sync has completed yet, so spend and cost figures are unavailable this week.");
+  const money = (v: number | null) => (v === null ? "—" : fmtValue("usd", v));
+  const tileBox = (lbl: string, value: string, pill: string, sub: string) => box(`${label(lbl)}<div style="margin:6px 0 4px;line-height:1.3">${big(value, 26)} &nbsp;${pill}</div><span style="font-size:12px;color:${C.muted}">${esc(sub)}</span>`);
+  const tiles = tileTable([
+    [
+      tileBox("Meta spend", fmtValue("usd", m.spend), changePillFor("usd", m.spend, m.prevSpend, true), `mapped campaigns · ${fmtValue("usd", m.prevSpend)} the week before`),
+      tileBox("Leads: Meta vs GHL", `${n(m.metaLeads)} / ${n(m.ghlLeads)}`, changePillFor("count", m.ghlLeads, m.prevGhlLeads), `Meta's lead results / contacts created in GHL · cost per Meta lead ${money(m.cpl)}`),
+    ],
+    [
+      tileBox("Cost per submission", money(m.cps), changePillFor("usd", m.cps, m.prevCps, true), `${n(m.submissions)} submissions (${n(m.prevSubmissions)} the week before) · ${money(m.prevCps)} then`),
+      tileBox("Cost per enrollment", money(m.cpe), changePillFor("usd", m.cpe, m.prevCpe, true), `${n(m.enrollments)} enrollments (${n(m.prevEnrollments)} the week before) · ROAS on Opportunity Value ${m.roas === null ? "—" : m.roas.toFixed(2) + "×"}`),
+    ],
+  ]);
+  const rows = table(
+    ["Campaign", "Spend", "Leads (Meta)", "Leads (GHL)", "Appts", "Subs", "Cost / sub", "Enrolled", "Cost / enroll"],
+    m.groups.map((g) => [esc(g.label), fmtValue("usd", g.spend), n(g.metaLeads), n(g.ghlLeads), n(g.appointments), n(g.submissions), money(g.cps), n(g.enrollments), money(g.cpe)]),
+    { firstLeft: true, boldFirst: true },
+  );
+  const pages =
+    m.pages.length > 1
+      ? `<div style="margin-top:10px">${label("By page (ad account)")}</div>` +
+        table(
+          ["Page", "Campaign", "Spend", "Week before", "Leads (Meta)", "Cost / Meta lead"],
+          m.pages.map((p) => [esc(p.label), esc(p.campaign), fmtValue("usd", p.spend), fmtValue("usd", p.prevSpend), n(p.metaLeads), money(p.cpl)]),
+          { firstLeft: true, boldFirst: true },
+        ) +
+        note("GHL records the campaign a contact came from, not the page, so appointments, submissions and enrollments are not split by page.")
+      : "";
+  const unmapped = m.unmapped.length ? note(`Unmapped Meta campaigns with spend this week (left out of every figure above): ${m.unmapped.map((u) => `${esc(u.name)} (${fmtValue("usd", u.spend)})`).join(", ")}. Add a name pattern in config/marketing.json to include them.`) : "";
+  const shownAlerts = m.alerts.filter((a) => a.label !== "Unmapped campaigns"); // the note above already lists them
+  const alerts = shownAlerts.length ? `<div style="margin-top:12px">${flagCards(shownAlerts.map((a) => ({ level: a.level, label: a.label, text: a.text })))}</div>` : "";
+  return tiles + rows + pages + unmapped + alerts + note(`Spend and Leads (Meta) come from Meta's daily insights for the campaigns mapped in config/marketing.json; every other figure is GHL's own count for the week, attributed to a campaign by the contact's tag or source. Costs are spend ÷ the GHL count. Opportunity Value is the value on the won opportunities, never revenue. True cost including estimated rep commission (${fmtValue("usd", m.spend + m.commission)}) is on the Marketing page. Meta data as of ${fmtDateTime(m.asOf)}.`);
+}
+
 function flagCards(flags: Flag[]): string {
   const sorted = [...flags].sort((a, b) => FLAG_ORDER[a.level] - FLAG_ORDER[b.level]);
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0">${sorted
@@ -714,12 +751,15 @@ function renderHtmlBody(d: WeeklyReportData, narrative: Narrative | null, charts
     ),
   );
 
-  // 7. flags
-  parts.push(section("7 · Flags", "What needs attention", d.flags.length ? flagCards(d.flags) : paragraph("Nothing to flag this week: every rep is at or above half of goal, show rates held, no bounces or opt-outs, no unmarked past appointments, and every sync finished.")));
+  // 7. marketing (Meta ads): the week's spend against what it produced in GHL, mapped campaigns only
+  parts.push(section("7 · Marketing (Meta ads)", "Spend and what it produced", marketingHtml(d.marketing), `vs ${d.prevRangeShort}`));
 
-  // 8. tips
+  // 8. flags
+  parts.push(section("8 · Flags", "What needs attention", d.flags.length ? flagCards(d.flags) : paragraph("Nothing to flag this week: every rep is at or above half of goal, show rates held, no bounces or opt-outs, no unmarked past appointments, every sync finished, and spend and submissions moved together.")));
+
+  // 9. tips
   const tipsHtml = narrative ? tipsTable(narrative.tips) + note(`Written by ${esc(narrative.model)} from the numbers above; every figure it mentions was checked against the data.`) : paragraph("Tips are unavailable this week: the narrative could not be generated, so this email shows the numbers only.");
-  parts.push(section("8 · Three tips for the week", "From this week's numbers", tipsHtml));
+  parts.push(section("9 · Three tips for the week", "From this week's numbers", tipsHtml));
 
   // 9. footer
   return shell(d, "VCN Weekly Sales Report", parts, footerRow(d, dash, "compared with"));
@@ -879,12 +919,25 @@ export function renderText(d: WeeklyReportData, narrative: Narrative | null): st
   if (narrative) out.push(narrative.trend);
   out.push(textTable(["Week", "Subs", "Dials", "Talk", "Booked", "Showed", "Show", "Leads", "Won"], d.trend.map((w) => [w.label, fmtValue("count", w.combined), n(w.dials), fmtValue("minutes", w.talkMinutes), fmtValue("count", w.booked), fmtValue("count", w.completed), fmtValue("pct", w.showRate), fmtValue("count", w.newLeads), n(w.won)]), [16, 5, 6, 8, 7, 7, 5, 6, 4]));
 
-  H("7. Flags");
+  H("7. Marketing (Meta ads)");
+  if (!d.marketing.configured) out.push("Meta is not connected on this server; spend and cost figures are unavailable.");
+  else if (!d.marketing.asOf) out.push("No Meta sync has completed yet; spend and cost figures are unavailable.");
+  else {
+    const m = d.marketing;
+    const money = (v: number | null) => (v === null ? "—" : fmtValue("usd", v));
+    out.push(`Spend ${fmtValue("usd", m.spend)} (week before ${fmtValue("usd", m.prevSpend)}) · leads ${n(m.metaLeads)} Meta / ${n(m.ghlLeads)} GHL · cost per Meta lead ${money(m.cpl)} · ${n(m.submissions)} submissions at ${money(m.cps)} each · ${n(m.enrollments)} enrollments at ${money(m.cpe)} each · ROAS on Opportunity Value ${m.roas === null ? "—" : m.roas.toFixed(2) + "×"}`);
+    out.push(textTable(["Campaign", "Spend", "Meta", "GHL", "Appts", "Subs", "Cost/sub", "Enroll", "Cost/enr"], m.groups.map((g) => [g.label, fmtValue("usd", g.spend), n(g.metaLeads), n(g.ghlLeads), n(g.appointments), n(g.submissions), money(g.cps), n(g.enrollments), money(g.cpe)]), [14, 8, 5, 5, 5, 5, 9, 6, 9]));
+    if (m.pages.length > 1) out.push(textTable(["Page", "Campaign", "Spend", "Before", "Meta leads", "Cost/lead"], m.pages.map((p) => [p.label, p.campaign, fmtValue("usd", p.spend), fmtValue("usd", p.prevSpend), n(p.metaLeads), money(p.cpl)]), [28, 10, 8, 8, 10, 9]));
+    if (m.unmapped.length) out.push(`Unmapped Meta campaigns with spend: ${m.unmapped.map((u) => `${u.name} (${fmtValue("usd", u.spend)})`).join(", ")}.`);
+    for (const a of m.alerts.filter((x) => x.label !== "Unmapped campaigns")) out.push(`[${a.level === "bad" ? "ATTENTION" : a.level === "warn" ? "WATCH" : "NOTE"}] ${a.label}: ${a.text}`);
+  }
+
+  H("8. Flags");
   if (d.flags.length === 0) out.push("Nothing to flag this week.");
   const flagOrder = { bad: 0, warn: 1, info: 2 } as const;
   for (const f of [...d.flags].sort((a, b) => flagOrder[a.level] - flagOrder[b.level])) out.push(`[${f.level === "bad" ? "ATTENTION" : f.level === "warn" ? "WATCH" : "NOTE"}] ${f.label}: ${f.text}`);
 
-  H("8. Three tips for the week");
+  H("9. Three tips for the week");
   if (narrative) narrative.tips.forEach((tip, i) => out.push(`${i + 1}. ${tip}`));
   else out.push("Tips are unavailable this week: the narrative could not be generated, so this email shows the numbers only.");
 

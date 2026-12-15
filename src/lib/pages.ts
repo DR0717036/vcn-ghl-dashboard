@@ -35,7 +35,7 @@ export interface PageDef {
 
 export const PAGES: PageDef[] = [
   { key: "dashboard", label: "Dashboard", path: "/", icon: "dashboard", desc: "The scorecard (admins) or your own dashboard (reps), section by section" },
-  { key: "marketing", label: "Marketing", path: "/marketing", icon: "marketing", desc: "Campaign and lead-source reporting (coming soon)" },
+  { key: "marketing", label: "Marketing", path: "/marketing", icon: "marketing", desc: "Meta ads: spend, cost per lead, appointment, submission and enrollment, ROAS, campaign tables, lead quality and alerts" },
   { key: "training", label: "Training", path: "/training", icon: "training", desc: "Training material for the sales team" },
   { key: "askAi", label: "Ask AI", path: "/ask-ai", icon: "askai", desc: "Ask questions about the numbers in plain language" },
   { key: "invoices", label: "Invoices", path: "/invoices", icon: "invoices", desc: "Payroll: attendance and invoices (admins see every rep's, a rep their own)" },

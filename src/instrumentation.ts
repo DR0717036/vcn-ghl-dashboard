@@ -17,6 +17,8 @@ export async function register(): Promise<void> {
 
   const { runCoreSync, isCoreSyncRunning } = await import("@/lib/sync/core");
   const { runTrackerCheck, isTrackerRunning } = await import("@/lib/tracker/run");
+  const { runMetaSync, isMetaSyncRunning } = await import("@/lib/meta/sync");
+  const { metaConfigured } = await import("@/lib/meta/env");
   const tick = async () => {
     if (isCoreSyncRunning()) return;
     try {
@@ -33,6 +35,16 @@ export async function register(): Promise<void> {
         console.log(`[tracker] ${t.error ? "check failed: " + t.error : `checked ${t.reps.length} tabs: ${t.totals.matched} matched, ${t.totals.sheetOnly} logged-not-counted, ${t.totals.dashboardOnly} counted-not-logged`}`);
       } catch (e) {
         console.error("[tracker] check failed:", (e as Error).message);
+      }
+    }
+    // The Meta ads sync (config/marketing.json), read-only, after the GHL data it is compared with is fresh.
+    // Outside the core sync's phases on purpose: a Meta problem must never mark a GHL sync as partial.
+    if (metaConfigured() && !isMetaSyncRunning()) {
+      try {
+        const m = await runMetaSync("scheduler");
+        console.log(`[meta] ${m.skipped ? "skipped: " + m.skipped : (m.ok ? "sync complete" : "sync finished with problems") + ": " + m.summary}`);
+      } catch (e) {
+        console.error("[meta] sync failed:", (e as Error).message);
       }
     }
   };
