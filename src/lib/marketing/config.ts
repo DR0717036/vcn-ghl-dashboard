@@ -23,6 +23,8 @@ export interface AccountDefault {
   label: string;
   /** A key from campaigns, or null when the account has no default (its campaigns map by name or ad text only). */
   campaign: string | null;
+  /** The first day (YYYY-MM-DD) of history the sync loads for this account, instead of sync.backfillMonths back; null = the months rule. */
+  backfillFrom: string | null;
 }
 
 export interface MarketingConfig {
@@ -82,7 +84,8 @@ export function marketingConfig(): MarketingConfig {
       const suffix = typeof a.suffix === "string" || typeof a.suffix === "number" ? String(a.suffix).replace(/\D/g, "") : "";
       if (suffix.length < 4) return null;
       const campaign = typeof a.campaign === "string" && a.campaign.trim() ? a.campaign.trim().toLowerCase() : null;
-      return { suffix, label: typeof a.label === "string" && a.label.trim() ? a.label.trim() : `act_…${suffix.slice(-4)}`, campaign: campaign && campaigns.some((c) => c.key === campaign) ? campaign : null };
+      const backfillFrom = typeof a.backfillFrom === "string" && /^\d{4}-\d{2}-\d{2}$/.test(a.backfillFrom.trim()) && !Number.isNaN(Date.parse(a.backfillFrom.trim())) ? a.backfillFrom.trim() : null;
+      return { suffix, label: typeof a.label === "string" && a.label.trim() ? a.label.trim() : `act_…${suffix.slice(-4)}`, campaign: campaign && campaigns.some((c) => c.key === campaign) ? campaign : null, backfillFrom };
     })
     .filter((a): a is AccountDefault => a !== null);
   const cfg: MarketingConfig = {

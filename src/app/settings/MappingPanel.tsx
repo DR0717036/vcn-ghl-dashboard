@@ -549,7 +549,7 @@ export default async function MappingPanel() {
         <p className="note">
           Read-only: the dashboard reads the ad accounts&apos; campaigns, ad sets, ads and daily insights every 15 minutes after the GHL sync and never
           writes to Meta. The last {metaCfg.sync.rereadDays} days are re-read each run because Meta revises recent days; history is loaded back
-          {" "}{metaCfg.sync.backfillMonths} months in windows of {metaCfg.sync.backfillWindowDays} days, {metaCfg.sync.backfillWindowsPerRun} windows per run, resuming where it stopped.
+          {" "}{metaCfg.sync.backfillMonths} months (or from the start day set for the account in config/marketing.json) in windows of {metaCfg.sync.backfillWindowDays} days, {metaCfg.sync.backfillWindowsPerRun} windows per run, resuming where it stopped.
           Which Meta campaign belongs to which marketing campaign is config/marketing.json.
         </p>
         <div className="status-bar">

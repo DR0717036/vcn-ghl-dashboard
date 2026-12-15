@@ -1887,3 +1887,32 @@ the build brief. Newest at the bottom. Each entry has the date it was decided.
     the sync records the failure, the page shows "last Meta attempt partial"
     with the data loaded on Dec 14, and nothing in the dashboard changed on
     Meta's side (reads only).
+
+106. **Marketing: third ad account (Mission Cyber) connected, mapping by
+    account comes first, per-account history start (owner request
+    2026-12-15).** The owner added a third ad account to META_AD_ACCOUNT_IDS,
+    the Cyber Careers' account that Meta names "Mission Cyber"; its campaigns
+    produce the GHL contacts tagged missioncyber (3,463 contacts since April,
+    plus 176 with the misspelt tag missoncyber and the sources Missioncyber /
+    missioncyber, all already in the Mission Cyber campaign entry), and its
+    monthly Meta leads sit close to the GHL count month by month (April 116
+    vs 120, May 560 vs 497, November 970 vs 903), so the match is clear.
+    config/marketing.json gains the account (suffix 8185, label "Mission
+    Cyber page", default campaign missioncyber) and a per-account
+    `backfillFrom` day: 2026-04-01, the month it started spending, instead
+    of the 12-month rule; the sync reads the start day from the account's
+    entry and moves an existing backfill target when the config changes.
+    The mapping order changed so an account can never leak into another
+    account's campaign: a Meta campaign belongs to its ad account's default
+    campaign first, whatever its name or ad text says (the Mission Cyber ads
+    mention the GI Bill, which the VCN name pattern would otherwise catch);
+    only in an account with no default does the name pattern apply, then ad
+    text. Mission Cyber is therefore a mapped campaign now, with spend and
+    cost figures, and CCUSA stays "no ad account connected". The by-page
+    table, the tiles' per-page breakdown, the alerts, the Sunday report and
+    the reconciliation check carry all three accounts with no code change
+    beyond the mapping order. Verified locally: typecheck, the full test
+    suite, the history loaded for April to December equal to Meta's own
+    monthly account totals, the reconcile check clean for this month and
+    last month. Read-only against Meta and GHL. The Railway variable
+    META_AD_ACCOUNT_IDS has to carry the third id too (the owner sets it).

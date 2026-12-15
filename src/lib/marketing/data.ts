@@ -4,10 +4,10 @@
 //
 // Attribution (config/marketing.json): each marketing campaign ("group") owns
 // the GHL contacts that carry one of its tags or sources, and the Meta
-// campaigns that map to it: by campaign name pattern first, then by the ad
-// account's default campaign (every campaign in a connected account belongs
-// to that account's campaign unless its name says otherwise), then by ad
-// text. Ad accounts (Facebook pages) are a breakdown of the Meta side only:
+// campaigns that map to it: by the ad account's default campaign first
+// (every campaign in a connected account belongs to that account's campaign,
+// whatever its name or ad text says), then, for accounts without a default,
+// by campaign name pattern, then by ad text. Ad accounts (Facebook pages) are a breakdown of the Meta side only:
 // GHL records the campaign tag, not the page, so GHL outcomes are not split
 // by page. Every GHL figure is period-based like the
 // rest of the dashboard — leads created, appointments booked, submissions
@@ -111,7 +111,7 @@ export interface CampaignInfo {
   objective: string | null;
   group: CampaignGroup | null;
   /** How the group was found: the campaign's own name, its ad account's default campaign, or (failing both) the names and text of its ad sets and ads. */
-  matchedBy: "name" | "account" | "ads" | null;
+  matchedBy: "account" | "name" | "ads" | null;
 }
 /** Every Meta campaign with its marketing group: the first config entry whose pattern matches the campaign name; failing that, its ad account's default campaign; failing that, the first entry whose pattern matches the campaign's ad set names, ad names, titles or bodies. */
 export function campaignIndex(cfg: MarketingConfig): Map<string, CampaignInfo> {
@@ -128,10 +128,10 @@ export function campaignIndex(cfg: MarketingConfig): Map<string, CampaignInfo> {
   for (const r of db.prepare(`SELECT campaign_id, name, title, body FROM meta_ads`).all() as unknown as { campaign_id: string | null; name: string | null; title: string | null; body: string | null }[]) push(r.campaign_id, r.name, r.title, r.body);
   return new Map(
     rows.map((r) => {
-      const byName = groupForCampaignName(r.name, cfg);
-      const byAccount = byName ? null : groupForAccount(r.account_id, cfg);
-      const byAds = byName || byAccount ? null : groupForCampaignName((adText.get(r.id) ?? []).join(" \n "), cfg);
-      return [r.id, { id: r.id, accountId: r.account_id, name: r.name, status: r.status, effectiveStatus: r.effective_status, objective: r.objective, group: byName ?? byAccount ?? byAds, matchedBy: byName ? "name" : byAccount ? "account" : byAds ? "ads" : null }];
+      const byAccount = groupForAccount(r.account_id, cfg);
+      const byName = byAccount ? null : groupForCampaignName(r.name, cfg);
+      const byAds = byAccount || byName ? null : groupForCampaignName((adText.get(r.id) ?? []).join(" \n "), cfg);
+      return [r.id, { id: r.id, accountId: r.account_id, name: r.name, status: r.status, effectiveStatus: r.effective_status, objective: r.objective, group: byAccount ?? byName ?? byAds, matchedBy: byAccount ? "account" : byName ? "name" : byAds ? "ads" : null }];
     }),
   );
 }
@@ -306,7 +306,7 @@ export interface TableRow {
   groupKey: string;
   groupLabel: string;
   /** How the campaign was mapped: its own name, its ad account's default, or its ad set / ad text. */
-  groupBy: "name" | "account" | "ads" | null;
+  groupBy: "account" | "name" | "ads" | null;
   meta: MetaTotals;
   ctr: number | null;
   cpm: number | null;
@@ -766,7 +766,7 @@ export function computeMarketing(range: DateRange, now: Date, alerts: MarketingA
     quality: qualityRows(range, cfg),
     alerts,
     notes: [
-      `Campaign mapping (config/marketing.json) — ${accountsNote} A Meta campaign belongs to the first campaign entry whose pattern matches its name; when none does, to its ad account's default campaign; failing both, to the first entry whose pattern matches the names and text of its ad sets and ads (the campaign tables say "by ad text" for those). ${groupsNote}. A contact belongs to the first campaign whose tag or source it carries, so the campaign rows plus "${NO_GROUP_LABEL}" add up to the dashboard's own totals (leads, appointments, submissions, enrollments) for the range. GHL records the campaign tag, not the page, so the page rows carry Meta figures only and GHL outcomes are not split by page.`,
+      `Campaign mapping (config/marketing.json) — ${accountsNote} A Meta campaign belongs to its ad account's default campaign, whatever its name or ad text says; in an account with no default, to the first campaign entry whose pattern matches its name, failing that to the first entry whose pattern matches the names and text of its ad sets and ads (the campaign tables say "by ad text" for those). ${groupsNote}. A contact belongs to the first campaign whose tag or source it carries, so the campaign rows plus "${NO_GROUP_LABEL}" add up to the dashboard's own totals (leads, appointments, submissions, enrollments) for the range. GHL records the campaign tag, not the page, so the page rows carry Meta figures only and GHL outcomes are not split by page.`,
       "Meta days — Meta reports each day in the ad account's timezone (America/Los_Angeles); the dashboard's range is America/New_York, so a day's spend can sit a few hours either side of the range edge. Recent days are re-read every sync because Meta revises them for up to a month as late attribution lands.",
       "Prior period — the same elapsed portion of the previous period, as on the dashboard.",
     ],

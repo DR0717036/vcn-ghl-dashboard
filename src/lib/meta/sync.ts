@@ -9,7 +9,8 @@
 //      (account / campaign / ad set / ad), because Meta revises recent days
 //      as late attribution lands;
 //   3. backfills history in windows of backfillWindowDays, newest first,
-//      until backfillMonths back, at most backfillWindowsPerRun windows per
+//      until backfillMonths back (or the account's backfillFrom day in
+//      config/marketing.json), at most backfillWindowsPerRun windows per
 //      run; progress is kept in sync_state so a restart resumes where it was.
 // Rate limits: the X-Business-Use-Case-Usage header is read on every reply;
 // at rateLimitPausePct the run stops and the next cycle resumes. A throttling
@@ -18,7 +19,7 @@
 
 import { finishSyncRun, getState, markInterruptedRuns, setState, startSyncRun } from "@/lib/db";
 import { nyDayKey } from "@/lib/dates";
-import { marketingConfig } from "@/lib/marketing/config";
+import { accountConfig, marketingConfig } from "@/lib/marketing/config";
 import { getMetaEnv, maskAccountId, metaConfigured } from "@/lib/meta/env";
 import { metaUsagePeak, type MetaErr, type MetaResult } from "@/lib/meta/http";
 import { getAccount, insights, listAds, listAdsets, listCampaigns, type InsightLevel, type InsightRow, type Page } from "@/lib/meta/read";
@@ -47,7 +48,7 @@ export interface MetaSyncResult {
 export interface BackfillState {
   /** The earliest day loaded so far (YYYY-MM-DD). */
   earliest: string;
-  /** The day the backfill stops at (today minus backfillMonths). */
+  /** The day the backfill stops at (today minus backfillMonths, or the account's backfillFrom). */
   target: string;
   /** When the backfill reached its target (ISO). */
   doneAt?: string;
@@ -231,7 +232,15 @@ export async function runMetaSync(trigger: "scheduler" | "manual"): Promise<Meta
       }
 
       // 3. history, newest window first, resumable
-      const bf: BackfillState = backfillStateFor(act) ?? { earliest: since, target: addMonthsKey(today, -cfg.sync.backfillMonths) };
+      const target = accountConfig(act, cfg)?.backfillFrom ?? addMonthsKey(today, -cfg.sync.backfillMonths);
+      const bf: BackfillState = backfillStateFor(act) ?? { earliest: since, target };
+      if (bf.target !== target) {
+        // config/marketing.json changed the start day since the last run: keep what is loaded, move the target.
+        bf.target = target;
+        if (bf.earliest > target) delete bf.doneAt;
+        else if (!bf.doneAt) bf.doneAt = new Date().toISOString();
+        setState(`meta:backfill:${act}`, JSON.stringify(bf));
+      }
       let windows = 0;
       let backRows = 0;
       let backErr: string | null = null;
