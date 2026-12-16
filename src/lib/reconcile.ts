@@ -23,6 +23,7 @@ import { computeWonCard, semesterWonStage, type WonCardResult } from "@/lib/wonC
 import { computeCurrentPrograms, computeHeadline, wonOpps } from "@/lib/wonRow";
 import { computeStatusCards } from "@/lib/appointments";
 import { groupsFor, NO_GROUP } from "@/lib/marketing/data";
+import { byAdData } from "@/lib/marketing/byAd";
 import { kpiNewLeads } from "@/lib/metrics";
 import type { Rep } from "@/lib/reps";
 import type { DateRange } from "@/lib/dates";
@@ -97,6 +98,8 @@ export interface MarketingCheck {
   accounts: { masked: string; label: string; campaign: string | null; spend: number; accountSpend: number; metaLeads: number }[];
   /** Unmapped campaigns sitting in an account that has a default campaign (must be 0). */
   unmappedInConnected: number;
+  /** The "By ad" table: in every grouping the rows' leads, submissions and wons add up to the funnel's totals. */
+  byAd: Record<"ad" | "adset" | "campaign", { rows: number; leads: number; submissions: number; won: number; spend: number }>;
   diffs: string[];
 }
 
@@ -128,6 +131,18 @@ function marketingCheck(range: DateRange, subsTotal: number | null): MarketingCh
   if (pageLeads !== g.all.metaLeads) diffs.push(`page rows' Meta leads ${pageLeads} do not add up to the campaigns' ${g.all.metaLeads}`);
   for (const a of g.accounts) if (Math.abs(a.meta.spend - a.accountSpend) > Math.max(1, a.accountSpend * 0.01)) diffs.push(`${a.label}: its campaigns' spend ${a.meta.spend.toFixed(2)} differs from Meta's account-level spend ${a.accountSpend.toFixed(2)} by more than 1%`);
   if (g.unmappedInConnected > 0) diffs.push(`${g.unmappedInConnected} unmapped campaign(s) in an ad account that has a default campaign`);
+  // The By ad table: every contact lands in exactly one row per grouping, so each grouping adds up to the funnel.
+  const ba = byAdData(range);
+  const byAd = {} as MarketingCheck["byAd"];
+  for (const v of ["ad", "adset", "campaign"] as const) {
+    const rows = ba.views[v];
+    const sum = (f: (r: (typeof rows)[number]) => number) => rows.reduce((s, r) => s + f(r), 0);
+    byAd[v] = { rows: rows.length, leads: sum((r) => r.leads), submissions: sum((r) => r.submissions), won: sum((r) => r.won), spend: sum((r) => r.spend ?? 0) };
+    if (byAd[v].leads !== g.all.leads) diffs.push(`By ad (${v}): rows' leads ${byAd[v].leads} do not add up to the funnel's ${g.all.leads}`);
+    if (byAd[v].submissions !== g.all.submissions) diffs.push(`By ad (${v}): rows' submissions ${byAd[v].submissions} do not add up to the funnel's ${g.all.submissions}`);
+    if (byAd[v].won !== g.all.enrollments) diffs.push(`By ad (${v}): rows' wons ${byAd[v].won} do not add up to the funnel's ${g.all.enrollments}`);
+  }
+  if (ba.totals.leads !== g.all.leads || ba.totals.submissions !== g.all.submissions || ba.totals.won !== g.all.enrollments) diffs.push(`By ad totals (${ba.totals.leads} / ${ba.totals.submissions} / ${ba.totals.won}) differ from the funnel (${g.all.leads} / ${g.all.submissions} / ${g.all.enrollments})`);
   return {
     leads: { page: g.all.leads, dashboard: leadsCard },
     appointments: { page: g.all.appointments, dashboard: booked },
@@ -138,6 +153,7 @@ function marketingCheck(range: DateRange, subsTotal: number | null): MarketingCh
     mapped: { spend: g.mapped.meta.spend, leads: g.mapped.ghl.leads, appointments: g.mapped.ghl.appointments, submissions: g.mapped.ghl.submissions, enrollments: g.mapped.ghl.enrollments },
     accounts: g.accounts.map((a) => ({ masked: a.masked, label: a.label, campaign: a.groupKey, spend: a.meta.spend, accountSpend: a.accountSpend, metaLeads: a.meta.leads })),
     unmappedInConnected: g.unmappedInConnected,
+    byAd,
     diffs,
   };
 }

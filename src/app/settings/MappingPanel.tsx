@@ -150,6 +150,16 @@ export default async function MappingPanel() {
   const metaPaused = metaPausedUntil();
   const metaStats = metaCounts();
 
+  const adFields = ((): { missing: string[] } | null => {
+    const raw = getState("ad_field_ids");
+    if (!raw) return null;
+    try {
+      const j = JSON.parse(raw) as { missing?: string[] };
+      return { missing: Array.isArray(j.missing) ? j.missing : [] };
+    } catch {
+      return null;
+    }
+  })();
   const metaAccounts = metaAccountsList().map((a) => ({ ...a, masked: maskAccountId(a.id), backfill: backfillStateFor(a.id), page: accountConfig(a.id, metaCfg), pageCampaign: groupForAccount(a.id, metaCfg)?.label ?? null }));
   const metaUse = metaUsage();
   const reportNow = new Date();
@@ -567,6 +577,16 @@ export default async function MappingPanel() {
           <span>
             <b>Loaded:</b> {num(metaStats.campaigns)} campaigns, {num(metaStats.adsets)} ad sets, {num(metaStats.ads)} ads, {num(metaStats.insightRows)} daily rows
             {metaStats.earliestDay ? ` (${metaStats.earliestDay} to ${metaStats.latestDay})` : ""}
+          </span>
+          <span>
+            <b>Ad attribution fields (GHL contact custom fields, by name):</b>{" "}
+            {adFields === null ? (
+              <span className="pill pill-neutral">not looked up yet (next sync)</span>
+            ) : adFields.missing.length === 0 ? (
+              <span className="pill pill-ok">AD ID, Adset ID, Campaign ID found</span>
+            ) : (
+              <span className="pill pill-warn">missing: {adFields.missing.join(", ")}</span>
+            )}
           </span>
           {metaPaused ? (
             <span>

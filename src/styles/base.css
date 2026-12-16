@@ -7033,3 +7033,23 @@ tr:hover .lb-viewas,
 .mkt-pages td.rep-name {
   max-width: 420px;
 }
+
+/* ---- Marketing: By ad table and Possible duplicates (owner request 2026-12-16) ---- */
+.mkt-byad td.rep-name {
+  min-width: 200px;
+  max-width: 360px;
+}
+
+.mkt-byad tr.mkt-byad-fallback td {
+  opacity: 0.85;
+}
+
+.mkt-dups-card {
+  display: block;
+  margin-top: var(--s-4);
+}
+
+.mkt-dups td.rep-name {
+  min-width: 160px;
+  max-width: 280px;
+}

@@ -164,6 +164,7 @@ describe("Marketing page (Meta ads) = dashboard counts (New Leads, Appointments 
       const m = r.marketing;
       assert.ok(m, "no Marketing check in the report");
       console.log(`\n  ${r.label} · Marketing: leads ${m.leads.page}/${num(m.leads.dashboard)} · appts ${m.appointments.page}/${num(m.appointments.dashboard)} · subs ${m.submissions.page}/${num(m.submissions.dashboard)} · won ${m.enrollments.page}/${num(m.enrollments.dashboard)} · spend ${usd(Math.round(m.spend.campaigns))} (accounts ${usd(Math.round(m.spend.accounts))}) · mapped subs ${m.mapped.submissions} · pages ${m.accounts.map((a) => `${a.label} ${usd(Math.round(a.spend))}`).join(", ") || "none"}`);
+      console.log(`  ${r.label} · By ad: ${["ad", "adset", "campaign"].map((v) => `${v} ${m.byAd[v].rows} rows, ${m.byAd[v].leads} leads / ${m.byAd[v].submissions} subs / ${m.byAd[v].won} won`).join(" · ")}`);
       assert.deepEqual(m.diffs, [], `Marketing · ${r.label}: ${m.diffs.join("; ")}`);
       if (PAGE_RANGES.includes(key)) {
         // The rendered page carries the same figures: each campaign row and the mapped total; the funnel headline; the drilldown behind the mapped submissions.
@@ -195,6 +196,17 @@ describe("Marketing page (Meta ads) = dashboard counts (New Leads, Appointments 
         const d = await get(`/api/drilldown?kind=meta&which=subs&group=mapped&range=${key}`, admin);
         assert.equal(d.status, 200, d.text.slice(0, 300));
         assert.equal(d.json?.count, m.mapped.submissions, `Marketing · ${r.label}: the mapped submissions drilldown lists ${d.json?.count} rows, the page ${m.mapped.submissions}`);
+        // The By ad table (rendered in its default "by ad" grouping) adds up to the funnel on the page too.
+        const byAd = page.text.match(/data-mkt-byad-spend="([\d.]+)"[^>]*data-mkt-byad-leads="(\d+)"[^>]*data-mkt-byad-subs="(\d+)"[^>]*data-mkt-byad-won="(\d+)"/);
+        assert.ok(byAd, "no By ad totals row in the Marketing page HTML");
+        assert.equal(Number(byAd[2]), m.leads.page, `By ad · ${r.label}: page leads ${byAd[2]}, funnel ${m.leads.page}`);
+        assert.equal(Number(byAd[3]), m.submissions.page, `By ad · ${r.label}: page submissions ${byAd[3]}, funnel ${m.submissions.page}`);
+        assert.equal(Number(byAd[4]), m.enrollments.page, `By ad · ${r.label}: page wons ${byAd[4]}, funnel ${m.enrollments.page}`);
+        assert.equal(Number(byAd[1]), Number(m.byAd.ad.spend.toFixed(2)), `By ad · ${r.label}: page spend ${byAd[1]}, function ${m.byAd.ad.spend.toFixed(2)}`);
+        assert.ok(/data-mkt-dups="\d+"/.test(page.text), "no Possible duplicates card in the Marketing page HTML");
+        const byAdStart = page.text.indexOf('data-kpi="mkt-byad-card"');
+        assert.ok(byAdStart >= 0, "no By ad card in the Marketing page HTML");
+        assert.ok(!/Opportunity Value/.test(page.text.slice(byAdStart, page.text.indexOf('data-kpi="mkt-dups"'))), "the By ad card must not mention Opportunity Value");
       }
     });
   }

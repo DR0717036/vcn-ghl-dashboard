@@ -19,6 +19,7 @@ import { CORE_PHASES, fmtBytes, lowDiskMessage } from "@/lib/syncStatus";
 import { bounceKind } from "@/lib/emailStatus";
 import * as ghl from "@/lib/ghl/read";
 import { mappingConfig, type MilestoneMapping , trackedMilestones } from "@/lib/mapping-config";
+import { adIdsOf, pickAdFieldIds, type AdFieldIds } from "@/lib/sync/adFields";
 
 export const CORE_SYNC_KIND = "core";
 /** Calls and appointments are loaded from this instant forward. */
@@ -296,20 +297,52 @@ async function syncUsers(now: string): Promise<PhaseResult> {
 
 // ---- contacts --------------------------------------------------------------------
 
+/** The ids of the "AD ID" / "Adset ID" / "Campaign ID" contact custom fields: one read-only GET per sync (by name, case-insensitive); the last good answer is kept in sync_state ("ad_field_ids") and reused when the read fails. */
+let adFieldCache: AdFieldIds | null = null;
+export async function resolveAdFieldIds(): Promise<AdFieldIds> {
+  const r = await ghl.getCustomFields("contact");
+  if (r.ok) {
+    adFieldCache = pickAdFieldIds(r.data.customFields ?? []);
+    setState("ad_field_ids", JSON.stringify({ ...adFieldCache, at: new Date().toISOString() }));
+    return adFieldCache;
+  }
+  if (adFieldCache) return adFieldCache;
+  const stored = getState("ad_field_ids");
+  if (stored) {
+    try {
+      const j = JSON.parse(stored) as AdFieldIds;
+      adFieldCache = { adId: j.adId ?? null, adsetId: j.adsetId ?? null, campaignId: j.campaignId ?? null, missing: j.missing ?? [] };
+      return adFieldCache;
+    } catch {
+      // fall through
+    }
+  }
+  throw new Error(`custom fields: ${r.kind}: ${r.error}`);
+}
+
 async function syncContacts(now: string, firstSyncDone: boolean): Promise<PhaseResult> {
   const db = getDb();
   const res: PhaseResult = { phase: "contacts", ok: false, count: 0, warnings: [] };
   const sel = db.prepare(`SELECT assigned_to FROM contacts WHERE id = ?`);
   const up = db.prepare(`
-    INSERT INTO contacts (id, name, date_added, date_updated, assigned_to, source, tags, first_seen_at, last_seen_at, email, phone)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO contacts (id, name, date_added, date_updated, assigned_to, source, tags, first_seen_at, last_seen_at, email, phone, meta_ad_id, meta_adset_id, meta_campaign_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       name = excluded.name, date_added = excluded.date_added, date_updated = excluded.date_updated,
       assigned_to = excluded.assigned_to, source = excluded.source, tags = excluded.tags,
-      last_seen_at = excluded.last_seen_at, email = excluded.email, phone = excluded.phone`);
+      last_seen_at = excluded.last_seen_at, email = excluded.email, phone = excluded.phone,
+      meta_ad_id = excluded.meta_ad_id, meta_adset_id = excluded.meta_adset_id, meta_campaign_id = excluded.meta_campaign_id`);
   const insAssign = db.prepare(`INSERT INTO assignment_events (contact_id, from_user, to_user, observed_at) VALUES (?, ?, ?, ?)`);
 
   try {
+    // The Meta-id custom fields, by name, once per run (one GET). Missing fields are a warning, not a failure: the ids are stored as null.
+    let fieldIds: AdFieldIds = { adId: null, adsetId: null, campaignId: null, missing: ["AD ID", "Adset ID", "Campaign ID"] };
+    try {
+      fieldIds = await resolveAdFieldIds();
+      if (fieldIds.missing.length) res.warnings.push(`Contact custom field(s) not found by name: ${fieldIds.missing.join(", ")}; the Meta ids for them stay empty.`);
+    } catch (e) {
+      res.warnings.push(`Could not read the contact custom fields (${(e as Error).message}); the Meta ad ids stay empty this run.`);
+    }
     let cursor: { startAfterId: string; startAfter: number } | undefined;
     for (let page = 0; page < 5000; page++) {
       if (pastDeadline()) { res.error = DEADLINE_NOTE; return res; }
@@ -327,7 +360,8 @@ async function syncContacts(now: string, firstSyncDone: boolean): Promise<PhaseR
             insAssign.run(c.id, null, assigned, now);
           }
           const name = (c.contactName ?? [c.firstName, c.lastName].filter(Boolean).join(" ")).trim() || null;
-          up.run(c.id, name, isoOrNull(c.dateAdded), isoOrNull(c.dateUpdated), assigned, c.source ?? null, JSON.stringify(normTags(c.tags)), now, now, c.email?.trim() || null, c.phone?.trim() || null);
+          const ad = adIdsOf(c.customFields, fieldIds);
+          up.run(c.id, name, isoOrNull(c.dateAdded), isoOrNull(c.dateUpdated), assigned, c.source ?? null, JSON.stringify(normTags(c.tags)), now, now, c.email?.trim() || null, c.phone?.trim() || null, ad.adId, ad.adsetId, ad.campaignId);
           res.count += 1;
         }
         db.exec("COMMIT");

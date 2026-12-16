@@ -1916,3 +1916,46 @@ the build brief. Newest at the bottom. Each entry has the date it was decided.
     monthly account totals, the reconcile check clean for this month and
     last month. Read-only against Meta and GHL. The Railway variable
     META_AD_ACCOUNT_IDS has to carry the third id too (the owner sets it).
+
+107. **Marketing: per-ad attribution and a duplicate-contact check (owner
+    request 2026-12-16).** GHL's native Facebook lead integration now fills
+    three contact custom fields on every new lead, "AD ID", "Adset ID" and
+    "Campaign ID" (Meta's numeric ids). The contacts sync looks the three
+    field ids up once per run by name, case-insensitive, from the read-only
+    custom-fields endpoint (one extra GET per sync, none per contact: the
+    contacts list already carries each contact's customFields, verified
+    against the live account and the GET /contacts/{id} docs), keeps the
+    last good answer in sync_state for a run where that read fails, and
+    stores the three values on the contact row (meta_ad_id, meta_adset_id,
+    meta_campaign_id). The contacts phase re-reads every contact each run,
+    so existing contacts were filled on the first run after the deploy,
+    inside the existing 20-minute budget. The join (src/lib/marketing/
+    adjoin.ts, pure and unit-tested): the contact's AD ID first, then its
+    Adset ID, then its Campaign ID, the first non-empty id winning whether
+    or not the Meta cache knows it (an unknown id makes a row marked
+    "unknown to Meta" with no name or spend, never a guess); a contact with
+    none of the three falls back to the campaign its tag or source maps to
+    (the funnel's own attribution), so every contact lands in exactly one
+    row and the "By ad" table adds up to the funnel in every grouping, which
+    /api/admin/reconcile and tests/reconcile.test.mjs check (function and
+    rendered page). The "By ad" card sits under the funnel on the Marketing
+    page: ad name, ad set, campaign, page, spend, Meta leads, GHL leads,
+    submissions, cost per submission and won (a count; no Opportunity Value
+    anywhere new), sortable, submissions first by default, with a toggle to
+    group the same contacts by ad set or by campaign; Meta objects with
+    spend and no contact still show; a row that is not a Meta object at the
+    grouping shown (a contact known only to a coarser level, or the tag
+    fallback) shows "—" for spend rather than $0, since its spend sits under
+    the ads above it. The page column is the Facebook page named in the
+    contact's GHL source ("Facebook form lead (<page>)") when it carries
+    one, else the ad account's page label from config/marketing.json. The
+    "Possible duplicates (last 7 days)" card lists pairs of contacts that
+    share an email (case-insensitive) or phone (last ten digits) and were
+    created within 10 minutes of each other, with both created times and
+    both sources, to confirm Zapier and the native integration are not both
+    creating the same lead; read-only, nothing is merged or changed in GHL.
+    Settings › Mapping shows whether the three custom fields were found by
+    name. Admins only (the Marketing page); reps' pages are unchanged. Tests:
+    tests/ad-attribution.test.mjs covers the field-id lookup, the three-level
+    join and the duplicate detection without a server. Read-only against GHL
+    and Meta.

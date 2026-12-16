@@ -27,7 +27,9 @@ import Motion from "../Motion";
 import RangePicker from "../RangePicker";
 import Reveal from "../Reveal";
 import type { Section } from "../sections";
+import ByAdTable from "./ByAdTable";
 import FunnelTable from "./FunnelTable";
+import { byAdData, DUP_DAYS, DUP_WINDOW_MINUTES, recentDuplicates } from "@/lib/marketing/byAd";
 import { isOnMeta } from "@/lib/marketing/config";
 import MarketingTables from "./MarketingTables";
 import MarketingTiles from "./MarketingTiles";
@@ -62,6 +64,8 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pr
   const lastMeta = latestSyncRuns(META_SYNC_KIND, 1)[0];
   const alerts = computeMarketingAlerts(now, cfg);
   const d = computeMarketing(range, now, alerts);
+  const byAd = byAdData(range, cfg);
+  const dups = recentDuplicates(now);
   const hasMeta = Boolean(d.metaAsOf);
   const prevLabel = range.partial ? "same elapsed portion of the prior period" : "prior period";
 
@@ -205,6 +209,97 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pr
             body={<FunnelTable groups={d.groups} mapped={d.mappedTotal} accounts={d.accountRows} unmapped={d.unmapped} rangeQuery={rangeQuery} rangeLabel={range.label} />}
             notes={[d.notes[0], d.notes[1], d.commissionNote]}
           />
+
+          <KpiShell
+            id="mkt-byad-card"
+            className="kpi-title-xl kpi-chart-auto"
+            title="By ad"
+            subtitle={`Leads, submissions and wons by the Meta ad the contact came from (its AD ID, then Adset ID, then Campaign ID; the tag or source when it has none) · ${range.label}`}
+            value={
+              <div className="stat-pair">
+                <div>
+                  <div className="stat-value" data-mkt-byad-with-ad={byAd.coverage.withAdId}>
+                    {byAd.coverage.contacts > 0 ? `${Math.round((byAd.coverage.withAdId / byAd.coverage.contacts) * 100)}%` : "—"}
+                  </div>
+                  <div className="note">of {n(byAd.coverage.contacts)} leads carry an AD ID</div>
+                </div>
+                <div>
+                  <div className="stat-value">{n(byAd.coverage.adsetOnly + byAd.coverage.campaignOnly)}</div>
+                  <div className="note">ad set or campaign id only</div>
+                </div>
+                <div>
+                  <div className="stat-value">{n(byAd.coverage.none)}</div>
+                  <div className="note">no Meta id (tag / source only)</div>
+                </div>
+              </div>
+            }
+            pill={<span className="pill pill-neutral">{n(byAd.views.ad.length)} rows</span>}
+            goalLine={
+              <span>
+                Every row adds up to the funnel: <b>{n(byAd.totals.leads)}</b> leads · <b>{n(byAd.totals.submissions)}</b> submissions · <b>{n(byAd.totals.won)}</b> won, whichever grouping is shown.
+              </span>
+            }
+            deltaLine={<span className="kpi-muted">GHL&apos;s Facebook lead integration fills the three ids on new leads; older leads may carry only a Campaign ID or none, and then fall back to their tag or source.</span>}
+            body={<ByAdTable views={byAd.views} rangeLabel={range.label} />}
+            notes={[
+              "Spend and Meta leads are the Meta object's own figures for the range at the grouping shown; a row that is not a Meta object at that level (a contact known only to its ad set or campaign, an id Meta never sent, or the tag / source fallback) shows — rather than $0, and its spend sits under the ads above it. Cost / sub = spend ÷ submissions. Won is a count of opportunities that became won in the range, never a value.",
+              "Page: the Facebook page named in the contact's GHL source (\"Facebook form lead (<page>)\") when the source carries one, else the page label of the ad account in config/marketing.json, marked · account.",
+            ]}
+          />
+
+          <div className="stat kpi reveal mkt-dups-card" data-kpi="mkt-dups" data-mkt-dups={dups.length}>
+            <div className="kpi-head">
+              <div>
+                <div className="kpi-title">Possible duplicates (last {DUP_DAYS} days)</div>
+                <div className="note">
+                  Contacts created in the last {DUP_DAYS} days that share an email or phone with another contact created within {DUP_WINDOW_MINUTES} minutes of them — the sign that two integrations (Zapier and GHL&apos;s native Facebook lead integration) both created the lead. Read-only: nothing is
+                  merged or changed in GHL.
+                </div>
+              </div>
+              <span className={`pill ${dups.length === 0 ? "pill-ok" : "pill-warn"}`}>{n(dups.length)} pair{dups.length === 1 ? "" : "s"}</span>
+            </div>
+            {dups.length === 0 ? (
+              <p className="note">No two contacts created within {DUP_WINDOW_MINUTES} minutes of each other share an email or phone in the last {DUP_DAYS} days.</p>
+            ) : (
+              <div className="scroll">
+                <table className="rep-table mkt-dups">
+                  <thead>
+                    <tr>
+                      <th>Name</th>
+                      <th>Email / phone</th>
+                      <th>First created</th>
+                      <th>Source</th>
+                      <th>Second created</th>
+                      <th>Source</th>
+                      <th className="num">Minutes apart</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {dups.slice(0, 100).map((p) => (
+                      <tr key={`${p.a.id}|${p.b.id}`}>
+                        <td className="rep-name">
+                          <b>{p.a.name ?? "—"}</b>
+                          {p.b.name && p.b.name !== p.a.name ? <span className="note"> · {p.b.name}</span> : null}
+                        </td>
+                        <td className="note">
+                          {p.match !== "phone" ? (p.a.email ?? p.b.email ?? "—") : null}
+                          {p.match === "both" ? " · " : null}
+                          {p.match !== "email" ? (p.a.phone ?? p.b.phone ?? "—") : null}
+                          <span className="note"> ({p.match === "both" ? "email and phone" : p.match})</span>
+                        </td>
+                        <td className="note">{p.a.dateAdded ? fmtDateTime(new Date(p.a.dateAdded)) : "—"}</td>
+                        <td className="note">{p.a.source ?? "—"}</td>
+                        <td className="note">{p.b.dateAdded ? fmtDateTime(new Date(p.b.dateAdded)) : "—"}</td>
+                        <td className="note">{p.b.source ?? "—"}</td>
+                        <td className="num">{p.minutesApart}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {dups.length > 100 ? <p className="note">First 100 of {n(dups.length)} pairs, newest first.</p> : null}
+              </div>
+            )}
+          </div>
         </div>
       </section>
 

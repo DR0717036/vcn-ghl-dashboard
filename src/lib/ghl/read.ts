@@ -96,6 +96,8 @@ export interface GhlContact {
   /** Present in the contacts list too (verified 2026-11-30); stored for the tracker cross-check. */
   email?: string | null;
   phone?: string | null;
+  /** Custom field values ({ id, value }); present in the contacts list too (verified 2026-12-16). The Meta ad / ad set / campaign ids the Facebook lead integration fills are read from here (src/lib/sync/adFields.ts). */
+  customFields?: { id?: string | null; value?: unknown }[];
 }
 
 /** Fields read from GET /contacts/{id} (Version 2021-07-28). Anything missing shows as "—". */

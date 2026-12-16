@@ -559,6 +559,10 @@ export function getDb(): DatabaseSync {
   // Columns added after the table existed (SQLite has no ADD COLUMN IF NOT EXISTS).
   ensureColumn(db, "contacts", "email", "TEXT");
   ensureColumn(db, "contacts", "phone", "TEXT");
+  // Meta ids from the contact custom fields "AD ID", "Adset ID", "Campaign ID" (owner request 2026-12-16; docs/DECISIONS.md #107).
+  ensureColumn(db, "contacts", "meta_ad_id", "TEXT");
+  ensureColumn(db, "contacts", "meta_adset_id", "TEXT");
+  ensureColumn(db, "contacts", "meta_campaign_id", "TEXT");
   ensureColumn(db, "appointments", "title", "TEXT");
   return db;
 }
