@@ -3,8 +3,9 @@
 // (number, rep, period, status), a line-item table that breaks across
 // pages, the totals (base, deductions, bounties, commission, total), the
 // payment terms, and notes. Text is WinAnsi; other characters become "?".
-// Nothing here touches GHL.
+// The writer itself is src/lib/pdf/core.ts. Nothing here touches GHL.
 
+import { assemblePdf, clip, pdfText, textWidth } from "@/lib/pdf/core";
 import type { PayrollLine, PayrollTotals } from "./store";
 
 export interface PayrollPdf {
@@ -28,32 +29,6 @@ const H = 792;
 const MARGIN = 48;
 const ROW_H = 16;
 const usd = (v: number) => v.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2 });
-
-const WINANSI: Record<string, number> = { "–": 0x96, "—": 0x97, "•": 0x95, "…": 0x85, "‘": 0x91, "’": 0x92, "“": 0x93, "”": 0x94, "€": 0x80, "™": 0x99, "½": 0xbd, "×": 0xd7, "÷": 0xf7, "·": 0xb7 };
-
-function pdfText(s: string): string {
-  let out = "";
-  for (const ch of s) {
-    const code = ch.codePointAt(0) ?? 63;
-    const mapped = WINANSI[ch];
-    const c = mapped !== undefined ? String.fromCharCode(mapped) : code < 32 || code > 255 ? "?" : ch;
-    out += c === "\\" ? "\\\\" : c === "(" ? "\\(" : c === ")" ? "\\)" : c;
-  }
-  return out;
-}
-
-function textWidth(s: string, size: number): number {
-  let w = 0;
-  for (const ch of s) w += /[0-9]/.test(ch) ? 0.556 : /[A-Z]/.test(ch) ? 0.69 : /[ .,:;'|il!tfrjI]/.test(ch) ? 0.3 : /[mwMW]/.test(ch) ? 0.85 : 0.56;
-  return w * size;
-}
-
-function clip(s: string, size: number, maxWidth: number): string {
-  if (textWidth(s, size) <= maxWidth) return s;
-  let t = s;
-  while (t.length > 1 && textWidth(t + "...", size) > maxWidth) t = t.slice(0, -1);
-  return t + "...";
-}
 
 class Page {
   ops: string[] = [];
@@ -196,36 +171,5 @@ export function renderPayrollPdf(inv: PayrollPdf): Buffer {
   for (const nt of inv.notes) paragraph(nt, 8);
 
   pages.forEach((p, i) => p.text(W / 2 - 20, MARGIN / 2, `Page ${i + 1} of ${pages.length}`, 8, false, "left", 0.4));
-  return assemble(pages);
-}
-
-function assemble(pages: Page[]): Buffer {
-  const objects: string[] = [];
-  const add = (body: string) => {
-    objects.push(body);
-    return objects.length;
-  };
-  const catalog = add("");
-  const pagesObj = add("");
-  const f1 = add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
-  const f2 = add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>");
-  const pageIds: number[] = [];
-  for (const p of pages) {
-    const content = p.ops.join("\n");
-    const stream = add(`<< /Length ${Buffer.byteLength(content, "latin1")} >>\nstream\n${content}\nendstream`);
-    pageIds.push(add(`<< /Type /Page /Parent ${pagesObj} 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /Font << /F1 ${f1} 0 R /F2 ${f2} 0 R >> >> /Contents ${stream} 0 R >>`));
-  }
-  objects[catalog - 1] = `<< /Type /Catalog /Pages ${pagesObj} 0 R >>`;
-  objects[pagesObj - 1] = `<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(" ")}] /Count ${pageIds.length} >>`;
-  let out = "%PDF-1.4\n%âãÏÓ\n";
-  const offsets: number[] = [];
-  objects.forEach((body, i) => {
-    offsets.push(Buffer.byteLength(out, "latin1"));
-    out += `${i + 1} 0 obj\n${body}\nendobj\n`;
-  });
-  const xref = Buffer.byteLength(out, "latin1");
-  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
-  for (const o of offsets) out += `${String(o).padStart(10, "0")} 00000 n \n`;
-  out += `trailer\n<< /Size ${objects.length + 1} /Root ${catalog} 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
-  return Buffer.from(out, "latin1");
+  return assemblePdf(pages, { w: W, h: H });
 }

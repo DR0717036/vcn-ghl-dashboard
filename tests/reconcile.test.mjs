@@ -207,9 +207,73 @@ describe("Marketing page (Meta ads) = dashboard counts (New Leads, Appointments 
         const byAdStart = page.text.indexOf('data-kpi="mkt-byad-card"');
         assert.ok(byAdStart >= 0, "no By ad card in the Marketing page HTML");
         assert.ok(!/Opportunity Value/.test(page.text.slice(byAdStart, page.text.indexOf('data-kpi="mkt-dups"'))), "the By ad card must not mention Opportunity Value");
+        // The Army vs Veteran split cards (decision #108): every account card in the HTML equals the function, the cards add up to the All accounts card, and the All card plus the contacts outside the cards equal the funnel.
+        const cards = [...page.text.matchAll(/data-mkt-sp-spend="([\d.]+)" data-mkt-sp-leads="(\d+)" data-mkt-sp-subs="(\d+)" data-mkt-sp-won="(\d+)" data-mkt-sp-lost="(\d+)" data-mkt-sp-revenue="([\d.]+)" data-mkt-sp-army-spend="([\d.]+)" data-mkt-sp-vet-spend="([\d.]+)" data-mkt-sp-unattr-spend="([\d.]+)" data-mkt-split-account="([^"]+)"/g)].map((x) => ({ spend: Number(x[1]), leads: Number(x[2]), submissions: Number(x[3]), won: Number(x[4]), lost: Number(x[5]), revenue: Number(x[6]), armySpend: Number(x[7]), vetSpend: Number(x[8]), unattrSpend: Number(x[9]), masked: x[10] }));
+        const s = m.split;
+        assert.ok(s, "no split check in the reconcile report");
+        assert.equal(cards.length, s.accounts.length + 1, `split cards · ${r.label}: ${cards.length} cards in the HTML, ${s.accounts.length + 1} in the function`);
+        const allCard = cards.find((c) => c.masked === "all");
+        assert.ok(allCard, "no All accounts card in the Marketing page HTML");
+        for (const fc of s.accounts) {
+          const pc = cards.find((c) => c.masked === fc.masked);
+          assert.ok(pc, `${fc.label}: no split card in the Marketing page HTML`);
+          for (const k of ["leads", "submissions", "won", "lost"]) assert.equal(pc[k], fc[k], `${fc.label} · ${r.label}: page ${k} ${pc[k]}, function ${fc[k]}`);
+          for (const k of ["spend", "revenue", "armySpend", "vetSpend", "unattrSpend"]) assert.ok(Math.abs(pc[k] - fc[k]) < 0.011, `${fc.label} · ${r.label}: page ${k} ${pc[k]}, function ${fc[k]}`);
+        }
+        const accCards = cards.filter((c) => c.masked !== "all");
+        for (const k of ["leads", "submissions", "won", "lost"]) assert.equal(accCards.reduce((a, c) => a + c[k], 0), allCard[k], `split cards · ${r.label}: account cards' ${k} do not add up to the All accounts card`);
+        for (const k of ["spend", "revenue", "armySpend", "vetSpend", "unattrSpend"]) assert.ok(Math.abs(accCards.reduce((a, c) => a + c[k], 0) - allCard[k]) < 0.011 * (accCards.length + 1), `split cards · ${r.label}: account cards' ${k} do not add up to the All accounts card`);
+        assert.ok(Math.abs(allCard.armySpend + allCard.vetSpend + allCard.unattrSpend - allCard.spend) < 0.011, `split cards · ${r.label}: Army + Veteran + unattributed spend differ from the All card's spend`);
+        const outside = page.text.match(/data-mkt-outside-leads="(\d+)" data-mkt-outside-subs="(\d+)" data-mkt-outside-won="(\d+)"/);
+        assert.ok(outside, "no outside-the-cards note in the Marketing page HTML");
+        assert.equal(allCard.leads + Number(outside[1]), m.leads.page, `split cards · ${r.label}: All card leads ${allCard.leads} plus outside ${outside[1]} differ from the funnel's ${m.leads.page}`);
+        assert.equal(allCard.submissions + Number(outside[2]), m.submissions.page, `split cards · ${r.label}: All card submissions plus outside differ from the funnel`);
+        assert.equal(allCard.won + Number(outside[3]), m.enrollments.page, `split cards · ${r.label}: All card wons plus outside differ from the funnel`);
+        assert.ok(Math.abs(allCard.spend - m.byAd.ad.spend) < 0.06, `split cards · ${r.label}: All card spend ${allCard.spend} differs from the ad-level spend ${m.byAd.ad.spend.toFixed(2)}`);
+        const ngtHook = page.text.match(/data-mkt-ngt-spend="([\d.]+)" data-mkt-ngt-vet-spend="([\d.]+)" data-mkt-ngt-vet-won="(\d+)" data-mkt-ngt-months="(\d+)"/);
+        assert.ok(ngtHook, "no NGT card in the Marketing page HTML");
+        assert.ok(Math.abs(Number(ngtHook[1]) - s.ngt.spend) < 0.011, `NGT · page spend ${ngtHook[1]}, function ${s.ngt.spend.toFixed(2)}`);
+        assert.ok(Math.abs(Number(ngtHook[2]) - s.ngt.vetSpend) < 0.011, `NGT · page Veteran spend ${ngtHook[2]}, function ${s.ngt.vetSpend.toFixed(2)}`);
+        assert.equal(Number(ngtHook[3]), s.ngt.vetWon, "NGT · page Veteran won differs from the function");
+        assert.equal(Number(ngtHook[4]), s.ngt.months, "NGT · page month count differs from the function");
+        const months = [...page.text.matchAll(/data-mkt-ngt-month="[^"]+" data-mkt-ngt-m-spend="([\d.]+)"/g)].map((x) => Number(x[1]));
+        assert.equal(months.length, s.ngt.months, "NGT · month rows in the HTML differ from the function");
+        assert.ok(Math.abs(months.reduce((a, b) => a + b, 0) - Number(ngtHook[1])) < 0.011 * (months.length + 1), "NGT · the month rows do not add up to the headline");
+        const splitStart = page.text.indexOf('id="mkt-split"');
+        const ngtStart = page.text.indexOf('id="mkt-ngt-band"');
+        const funnelStart = page.text.indexOf('id="mkt-funnel"');
+        assert.ok(splitStart >= 0 && ngtStart > splitStart && funnelStart > ngtStart, "the split, NGT and funnel bands are not in order in the Marketing page HTML");
+        assert.ok(!/Opportunity Value/.test(page.text.slice(splitStart, funnelStart)), "the split cards, active ads, enrollments by ad and NGT bands must not mention Opportunity Value");
+        assert.ok(/data-mkt-active-rows="\d+"/.test(page.text) && /data-mkt-enroll-won="\d+"/.test(page.text), "no Active ads / Enrollments by ad tables in the Marketing page HTML");
+        const enrollTotal = page.text.match(/data-mkt-enroll-total-won="(\d+)"/);
+        assert.ok(enrollTotal, "no Enrollments by ad total in the Marketing page HTML");
+        assert.equal(Number(enrollTotal[1]), m.enrollments.page, `Enrollments by ad · ${r.label}: total won ${enrollTotal[1]} differs from the funnel's ${m.enrollments.page}`);
+        // The PDF exports: server-drawn, admins only.
+        const pdf = await get(`/api/admin/marketing/pdf?range=${key}`, admin);
+        assert.equal(pdf.status, 200, `Marketing PDF answered ${pdf.status}`);
+        assert.ok(pdf.text.startsWith("%PDF-1.4"), "the Marketing PDF does not start with a PDF header");
+        assert.ok(!/Opportunity Value/.test(pdf.text), "the Marketing PDF must not mention Opportunity Value");
+        const noCookie = await fetch(BASE + "/api/admin/marketing/pdf?range=this_month", { redirect: "manual" });
+        assert.ok([401, 403, 302, 307].includes(noCookie.status), `the Marketing PDF must refuse a visitor who is not signed in (answered ${noCookie.status})`);
       }
     });
   }
+
+  test("NGT monthly PDF: the latest month downloads as a PDF, a month before the funder is refused", async () => {
+    const r = reports["this_month"];
+    const months = r?.marketing?.split?.ngt?.months ?? 0;
+    assert.ok(months > 0, "the reconcile report lists no NGT month");
+    const now = new Date();
+    const key = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+    const pdf = await get(`/api/admin/marketing/ngt-pdf?month=${key}`, admin);
+    assert.equal(pdf.status, 200, `NGT monthly PDF answered ${pdf.status}`);
+    assert.ok(pdf.text.startsWith("%PDF-1.4"), "the NGT monthly PDF does not start with a PDF header");
+    assert.ok(!/Opportunity Value/.test(pdf.text), "the NGT monthly PDF must not mention Opportunity Value");
+    const before = await get("/api/admin/marketing/ngt-pdf?month=2026-01", admin);
+    assert.equal(before.status, 404, `a month before the funder's first day answered ${before.status}, not 404`);
+    const bad = await get("/api/admin/marketing/ngt-pdf?month=nope", admin);
+    assert.equal(bad.status, 400, `a malformed month answered ${bad.status}, not 400`);
+  });
 });
 
 describe("rendered admin page = rendered /me (HTML hooks)", () => {

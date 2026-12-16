@@ -32,6 +32,7 @@ import { computeHeadline, wonOpps } from "@/lib/wonRow";
 import { computeMarketingAlerts } from "@/lib/marketing/alerts";
 import { marketingConfig } from "@/lib/marketing/config";
 import { groupsFor, type MarketingAlert } from "@/lib/marketing/data";
+import { monthToDate, type MtdMarketing } from "@/lib/marketing/outcomes";
 import { metaConfigured } from "@/lib/meta/env";
 import { dashboardBaseUrl, weekRange, weeklyReportConfig } from "./config";
 
@@ -183,6 +184,8 @@ export interface MarketingReport {
   /** The Meta side by ad account (Facebook page); GHL outcomes are not split by page. */
   pages: { label: string; campaign: string; spend: number; prevSpend: number; metaLeads: number; prevMetaLeads: number; cpl: number | null; prevCpl: number | null }[];
   alerts: MarketingAlert[];
+  /** Month to date (decision #108): spend and outcomes by lead type across every ad account, the three cheapest active ads by cost per submission, the flagged ads. Null when Meta is not connected. */
+  mtd: MtdMarketing | null;
 }
 
 export interface Flag {
@@ -657,8 +660,10 @@ export function buildWeeklyReport(weekStart: Date, now: Date): WeeklyReportData 
       return { label: a.label, campaign: a.groupKey ? a.groupLabel : "no default", spend: a.meta.spend, prevSpend: p?.meta.spend ?? 0, metaLeads: a.meta.leads, prevMetaLeads: p?.meta.leads ?? 0, cpl: a.cpl, prevCpl: p?.cpl ?? null };
     }),
     alerts: mktAlerts,
+    mtd: metaConfigured() ? monthToDate(now, mktCfg) : null,
   };
   for (const a of mktAlerts.filter((x) => x.level !== "info")) flags.push({ level: a.level, label: `Marketing · ${a.label}`, text: a.text });
+  for (const f of marketing.mtd?.flagged ?? []) flags.push({ level: "warn", label: "Marketing · Spend, no submission", text: `${f.name} (${f.account}): ${f.reason}` });
 
   // ---- notes shown in the footer ----------------------------------------------------------
   notes.push(

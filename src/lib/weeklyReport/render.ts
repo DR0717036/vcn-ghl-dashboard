@@ -493,6 +493,44 @@ function repCard(r: RepRow, compact: boolean): string {
 const FLAG_ORDER = { bad: 0, warn: 1, info: 2 } as const;
 
 /** Flag cards, red first, then yellow, then notes; a short bold label before each sentence. */
+/** Month to date (decision #108): spend, leads, submissions, won, cost per submission and cost per won by lead type across every ad account, the three cheapest active ads, the flagged ads. Empty when Meta is not connected or has not synced. */
+function marketingMtdHtml(m: MarketingReport, standalone = false): string {
+  if (!m.configured) return standalone ? paragraph("Meta is not connected on this server (META_ACCESS_TOKEN / META_AD_ACCOUNT_IDS), so spend and cost figures are unavailable.") : "";
+  if (!m.asOf || !m.mtd) return standalone ? paragraph("No Meta sync has completed yet, so spend and cost figures are unavailable.") : "";
+  const x = m.mtd;
+  const s = x.split;
+  const money = (v: number | null) => (v === null ? "—" : fmtValue("usd", v));
+  const tileBox = (lbl: string, value: string, sub: string) => box(`${label(lbl)}<div style="margin:6px 0 4px;line-height:1.3">${big(value, 26)}</div><span style="font-size:12px;color:${C.muted}">${esc(sub)}</span>`);
+  const tiles = tileTable([
+    [
+      tileBox("Spend, month to date", fmtValue("usd", s.total.spend), `Veteran ${fmtValue("usd", s.veteran.spend)} · Army ${fmtValue("usd", s.army.spend)} · unattributed ${fmtValue("usd", s.unattributed.spend)}`),
+      tileBox("Leads from Meta ads", n(s.total.leads), `${n(s.veteran.leads)} Veteran · ${n(s.army.leads)} Army · ${n(s.unattributed.leads)} unknown`),
+    ],
+    [
+      tileBox("Submissions · cost per submission", `${n(s.total.submissions)} · ${money(x.metrics.total.cps)}`, `Veteran ${n(s.veteran.submissions)} at ${money(x.metrics.veteran.cps)} · Army ${n(s.army.submissions)} at ${money(x.metrics.army.cps)}`),
+      tileBox("Won · cost per won", `${n(s.total.won)} · ${money(x.metrics.total.cpw)}`, `Veteran ${n(s.veteran.won)} at ${money(x.metrics.veteran.cpw)} · Army ${n(s.army.won)} at ${money(x.metrics.army.cpw)} · revenue ${fmtValue("usd", s.total.revenue)}`),
+    ],
+  ]);
+  const rows = table(
+    ["", "Spend", "Leads", "Subs", "Cost / sub", "Won", "Cost / won", "Lost", "Revenue"],
+    [
+      ["Army", fmtValue("usd", s.army.spend), n(s.army.leads), n(s.army.submissions), money(x.metrics.army.cps), n(s.army.won), money(x.metrics.army.cpw), n(s.army.lost), fmtValue("usd", s.army.revenue)],
+      ["Veteran", fmtValue("usd", s.veteran.spend), n(s.veteran.leads), n(s.veteran.submissions), money(x.metrics.veteran.cps), n(s.veteran.won), money(x.metrics.veteran.cpw), n(s.veteran.lost), fmtValue("usd", s.veteran.revenue)],
+      ["Unattributed", fmtValue("usd", s.unattributed.spend), n(s.unattributed.leads), n(s.unattributed.submissions), "—", n(s.unattributed.won), "—", n(s.unattributed.lost), "—"],
+      ["Total", fmtValue("usd", s.total.spend), n(s.total.leads), n(s.total.submissions), money(x.metrics.total.cps), n(s.total.won), money(x.metrics.total.cpw), n(s.total.lost), fmtValue("usd", s.total.revenue)],
+    ],
+    { firstLeft: true, boldFirst: true },
+  );
+  const top = x.topAds.length
+    ? `<div style="margin-top:10px">${label("Top 3 active ads by cost per submission")}</div>` + table(["Ad", "Campaign", "Account", "Spend", "Subs", "Cost / sub"], x.topAds.map((a) => [esc(a.name), esc(a.campaign ?? "—"), esc(a.account), fmtValue("usd", a.spend), n(a.submissions), fmtValue("usd", a.cps)]), { firstLeft: true, boldFirst: true })
+    : note("No active ad has a submission this month yet, so there is no cost per submission to rank.");
+  const flagged = x.flagged.length
+    ? `<div style="margin-top:10px">${flagCards(x.flagged.map((f) => ({ level: "warn" as const, label: "Spend, no submission", text: `${f.name} (${f.account}): ${f.reason}` })))}</div>`
+    : note("No active ad is flagged: none has spent more than twice its account's average cost per submission without a submission.");
+  const head = standalone ? "" : `<div style="margin:14px 0 8px">${label(`Month to date · ${x.rangeText}`, 12)}</div>`;
+  return head + tiles + rows + top + flagged + note(`Month to date (${esc(x.rangeText)}), every ad account. Each ad's spend is split in the proportion of its GHL leads tagged army, veteran or neither (the unknown leads' share, and ads with no lead, are unattributed); the figures are those splits summed. Leads, submissions, won and lost are GHL's own counts for contacts that carry the ad's id; revenue is won × ${fmtValue("usd", x.value.army)} (Army) or ${fmtValue("usd", x.value.veteran)} (Veteran), never the value GHL carries on the opportunity. ${n(x.outside.leads)} leads, ${n(x.outside.submissions)} submissions and ${n(x.outside.won)} won this month carry no Meta ad id and are outside these figures. Full detail on the Marketing page.`);
+}
+
 /** The Marketing section body: four headline figures with change pills, one row per mapped campaign, the unmapped list, and the Meta alerts. */
 function marketingHtml(m: MarketingReport): string {
   if (!m.configured) return paragraph("Meta is not connected on this server (META_ACCESS_TOKEN / META_AD_ACCOUNT_IDS), so spend and cost figures are unavailable. GHL figures by campaign are on the Marketing page.");
@@ -752,7 +790,7 @@ function renderHtmlBody(d: WeeklyReportData, narrative: Narrative | null, charts
   );
 
   // 7. marketing (Meta ads): the week's spend against what it produced in GHL, mapped campaigns only
-  parts.push(section("7 · Marketing (Meta ads)", "Spend and what it produced", marketingHtml(d.marketing), `vs ${d.prevRangeShort}`));
+  parts.push(section("7 · Marketing (Meta ads)", "Spend and what it produced", marketingHtml(d.marketing) + marketingMtdHtml(d.marketing), `vs ${d.prevRangeShort}`));
 
   // 8. flags
   parts.push(section("8 · Flags", "What needs attention", d.flags.length ? flagCards(d.flags) : paragraph("Nothing to flag this week: every rep is at or above half of goal, show rates held, no bounces or opt-outs, no unmarked past appointments, every sync finished, and spend and submissions moved together.")));
@@ -841,9 +879,12 @@ function renderMidweekBody(d: WeeklyReportData, narrative: MidweekNarrative | nu
   const flags = midweekFlags(d);
   parts.push(section("4 · Before Friday", "What needs action", flags.length ? flagCards(flags) : paragraph("Nothing needs action before Friday: past appointments are marked, no unread conversations are waiting, every rep is on pace, and every sync finished.")));
 
-  // 5. two tips
+  // 5. marketing (Meta ads), month to date
+  parts.push(section("5 · Marketing (Meta ads)", "Month to date", marketingMtdHtml(d.marketing, true), d.marketing.mtd ? d.marketing.mtd.rangeText : undefined));
+
+  // 6. two tips
   const tipsHtml = narrative ? tipsTable(narrative.tips) + note(`Written by ${esc(narrative.model)} from the numbers above; every figure it mentions was checked against the data.`) : paragraph("Tips are unavailable: the narrative could not be generated, so this email shows the numbers only.");
-  parts.push(section("5 · Two tips for the rest of the week", "From the numbers above", tipsHtml));
+  parts.push(section("6 · Two tips for the rest of the week", "From the numbers above", tipsHtml));
 
   return shell(d, "VCN Midweek Check-in", parts, footerRow(d, dash, "compared with the same window last week,"));
 }
@@ -930,6 +971,7 @@ export function renderText(d: WeeklyReportData, narrative: Narrative | null): st
     if (m.pages.length > 1) out.push(textTable(["Page", "Campaign", "Spend", "Before", "Meta leads", "Cost/lead"], m.pages.map((p) => [p.label, p.campaign, fmtValue("usd", p.spend), fmtValue("usd", p.prevSpend), n(p.metaLeads), money(p.cpl)]), [28, 10, 8, 8, 10, 9]));
     if (m.unmapped.length) out.push(`Unmapped Meta campaigns with spend: ${m.unmapped.map((u) => `${u.name} (${fmtValue("usd", u.spend)})`).join(", ")}.`);
     for (const a of m.alerts.filter((x) => x.label !== "Unmapped campaigns")) out.push(`[${a.level === "bad" ? "ATTENTION" : a.level === "warn" ? "WATCH" : "NOTE"}] ${a.label}: ${a.text}`);
+    out.push(...marketingMtdText(m));
   }
 
   H("8. Flags");
@@ -947,6 +989,23 @@ export function renderText(d: WeeklyReportData, narrative: Narrative | null): st
   return out.join("\n");
 }
 
+
+/** Plain-text month-to-date lines (decision #108), shared by both emails. */
+function marketingMtdText(m: MarketingReport): string[] {
+  if (!m.configured) return ["Meta is not connected on this server; spend and cost figures are unavailable."];
+  if (!m.asOf || !m.mtd) return ["No Meta sync has completed yet; spend and cost figures are unavailable."];
+  const x = m.mtd;
+  const s = x.split;
+  const money = (v: number | null) => (v === null ? "—" : fmtValue("usd", v));
+  const out: string[] = [];
+  out.push(`Month to date (${x.rangeText}): spend ${fmtValue("usd", s.total.spend)} · ${n(s.total.leads)} leads · ${n(s.total.submissions)} submissions at ${money(x.metrics.total.cps)} each · ${n(s.total.won)} won at ${money(x.metrics.total.cpw)} each · revenue ${fmtValue("usd", s.total.revenue)}`);
+  out.push(textTable(["", "Spend", "Leads", "Subs", "Cost/sub", "Won", "Cost/won", "Lost", "Revenue"], [["Army", fmtValue("usd", s.army.spend), n(s.army.leads), n(s.army.submissions), money(x.metrics.army.cps), n(s.army.won), money(x.metrics.army.cpw), n(s.army.lost), fmtValue("usd", s.army.revenue)], ["Veteran", fmtValue("usd", s.veteran.spend), n(s.veteran.leads), n(s.veteran.submissions), money(x.metrics.veteran.cps), n(s.veteran.won), money(x.metrics.veteran.cpw), n(s.veteran.lost), fmtValue("usd", s.veteran.revenue)], ["Unattributed", fmtValue("usd", s.unattributed.spend), n(s.unattributed.leads), n(s.unattributed.submissions), "—", n(s.unattributed.won), "—", n(s.unattributed.lost), "—"], ["Total", fmtValue("usd", s.total.spend), n(s.total.leads), n(s.total.submissions), money(x.metrics.total.cps), n(s.total.won), money(x.metrics.total.cpw), n(s.total.lost), fmtValue("usd", s.total.revenue)]], [13, 9, 6, 5, 9, 4, 9, 5, 9]));
+  if (x.topAds.length) out.push("Top 3 active ads by cost per submission: " + x.topAds.map((a, i) => `${i + 1}. ${a.name} (${a.account}) ${fmtValue("usd", a.cps)} on ${n(a.submissions)} subs / ${fmtValue("usd", a.spend)}`).join("; "));
+  else out.push("No active ad has a submission this month yet.");
+  for (const f of x.flagged) out.push(`[WATCH] Spend, no submission: ${f.name} (${f.account}): ${f.reason}`);
+  if (!x.flagged.length) out.push("No active ad is flagged for spend without a submission.");
+  return out;
+}
 
 /** Plain-text alternative for the midweek check-in. */
 export function renderMidweekText(d: WeeklyReportData, narrative: MidweekNarrative | null): string {
@@ -988,7 +1047,10 @@ export function renderMidweekText(d: WeeklyReportData, narrative: MidweekNarrati
   if (flags.length === 0) out.push("Nothing needs action before Friday.");
   for (const fl of [...flags].sort((a, b) => FLAG_ORDER[a.level] - FLAG_ORDER[b.level])) out.push(`[${fl.level === "bad" ? "ATTENTION" : fl.level === "warn" ? "WATCH" : "NOTE"}] ${fl.label}: ${fl.text}`);
 
-  H("5. Two tips for the rest of the week");
+  H("5. Marketing (Meta ads), month to date");
+  out.push(...marketingMtdText(d.marketing));
+
+  H("6. Two tips for the rest of the week");
   if (narrative) narrative.tips.forEach((tip, i) => out.push(`${i + 1}. ${tip}`));
   else out.push("Tips are unavailable: the narrative could not be generated.");
 

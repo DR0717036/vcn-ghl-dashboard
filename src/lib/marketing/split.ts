@@ -1,0 +1,220 @@
+// The Army vs Veteran split by lead outcome share (owner request 2026-12-16;
+// docs/DECISIONS.md #108). Pure, no imports, so tests/marketing-split.test.mjs
+// can load it directly; the cache reads are in src/lib/marketing/outcomes.ts.
+//
+// The rule: for each ad, count its GHL leads tagged army, veteran or neither
+// ("unknown"), and split the ad's spend in those proportions. Unknown leads
+// take their share of spend too, reported as "unattributed"; an ad with spend
+// and no leads is wholly unattributed. Ad sets, campaigns, accounts and "all
+// accounts" are sums of their ads' splits, so the parts always add up to the
+// whole. Revenue = won count x the enrollment value of the lead's type (from
+// config/marketing-business.json), never GHL's Opportunity Value; ROAS =
+// revenue / spend. A won whose contact has no type counts as won but earns no
+// revenue here (its value is unknown), and the page says so.
+
+export type Side = "army" | "veteran";
+export type LeadType = Side | "unknown";
+export const SIDES: Side[] = ["army", "veteran"];
+
+export interface LeadTypeRule {
+  /** Lowercase tags that make a contact an Army lead. */
+  army: string[];
+  /** Lowercase tags that make a contact a Veteran lead. */
+  veteran: string[];
+}
+
+/** The lead type of a contact from its tags: army, veteran, or unknown (neither, or both: ambiguous). */
+export function leadTypeOf(tags: readonly string[] | null | undefined, rule: LeadTypeRule): LeadType {
+  const set = new Set((tags ?? []).map((t) => String(t).trim().toLowerCase()));
+  const a = rule.army.some((t) => set.has(t));
+  const v = rule.veteran.some((t) => set.has(t));
+  if (a && v) return "unknown";
+  return a ? "army" : v ? "veteran" : "unknown";
+}
+
+/** True when the contact carries both an Army and a Veteran tag (counted as unknown). */
+export function taggedBoth(tags: readonly string[] | null | undefined, rule: LeadTypeRule): boolean {
+  const set = new Set((tags ?? []).map((t) => String(t).trim().toLowerCase()));
+  return rule.army.some((t) => set.has(t)) && rule.veteran.some((t) => set.has(t));
+}
+
+/** Counts of one outcome by lead type. */
+export interface Counts {
+  army: number;
+  veteran: number;
+  unknown: number;
+}
+export const zeroCounts = (): Counts => ({ army: 0, veteran: 0, unknown: 0 });
+export const sumCounts = (c: Counts): number => c.army + c.veteran + c.unknown;
+
+/** One ad's spend and outcomes for a window, before the split. */
+export interface AdOutcome {
+  spend: number;
+  leads: Counts;
+  submissions: Counts;
+  won: Counts;
+  lost: Counts;
+}
+export const emptyOutcome = (): AdOutcome => ({ spend: 0, leads: zeroCounts(), submissions: zeroCounts(), won: zeroCounts(), lost: zeroCounts() });
+
+/** Spend split by lead share: army, veteran, unattributed (the unknown leads' share, or everything when the ad has no leads). */
+export function splitSpend(spend: number, leads: Counts): { army: number; veteran: number; unattributed: number } {
+  const total = sumCounts(leads);
+  if (!(spend > 0)) return { army: 0, veteran: 0, unattributed: 0 };
+  if (total <= 0) return { army: 0, veteran: 0, unattributed: spend };
+  const army = (spend * leads.army) / total;
+  const veteran = (spend * leads.veteran) / total;
+  // The remainder, not a third division, so the three parts add up to the spend exactly.
+  return { army, veteran, unattributed: spend - army - veteran };
+}
+
+/** The figures for one side (or the total). */
+export interface SideFigures {
+  spend: number;
+  leads: number;
+  submissions: number;
+  won: number;
+  lost: number;
+  /** Revenue = won x the side's enrollment value (the total sums both sides; unknown wons add nothing). */
+  revenue: number;
+}
+export const zeroSide = (): SideFigures => ({ spend: 0, leads: 0, submissions: 0, won: 0, lost: 0, revenue: 0 });
+
+export interface SplitTotals {
+  army: SideFigures;
+  veteran: SideFigures;
+  /** The unknown leads' share: spend they took, and their counts (no revenue). */
+  unattributed: SideFigures;
+  /** Everything: army + veteran + unattributed. */
+  total: SideFigures;
+  /** Ads in the sum that had spend and no lead at all (their spend is unattributed). */
+  zeroLeadAds: number;
+  /** Ads summed. */
+  ads: number;
+}
+export const emptySplit = (): SplitTotals => ({ army: zeroSide(), veteran: zeroSide(), unattributed: zeroSide(), total: zeroSide(), zeroLeadAds: 0, ads: 0 });
+
+/** One ad's split. `value` = dollars earned per won by lead type. */
+export function splitAd(ad: AdOutcome, value: Record<Side, number>): SplitTotals {
+  const s = splitSpend(ad.spend, ad.leads);
+  const side = (k: Side): SideFigures => ({ spend: s[k], leads: ad.leads[k], submissions: ad.submissions[k], won: ad.won[k], lost: ad.lost[k], revenue: ad.won[k] * value[k] });
+  const army = side("army");
+  const veteran = side("veteran");
+  const unattributed: SideFigures = { spend: s.unattributed, leads: ad.leads.unknown, submissions: ad.submissions.unknown, won: ad.won.unknown, lost: ad.lost.unknown, revenue: 0 };
+  const total: SideFigures = { spend: ad.spend, leads: sumCounts(ad.leads), submissions: sumCounts(ad.submissions), won: sumCounts(ad.won), lost: sumCounts(ad.lost), revenue: army.revenue + veteran.revenue };
+  return { army, veteran, unattributed, total, zeroLeadAds: ad.spend > 0 && sumCounts(ad.leads) === 0 ? 1 : 0, ads: 1 };
+}
+
+function addSide(a: SideFigures, b: SideFigures): void {
+  a.spend += b.spend;
+  a.leads += b.leads;
+  a.submissions += b.submissions;
+  a.won += b.won;
+  a.lost += b.lost;
+  a.revenue += b.revenue;
+}
+
+/** a += b (every part), returns a. Roll-ups are plain sums, so parts add up to the whole. */
+export function addSplit(a: SplitTotals, b: SplitTotals): SplitTotals {
+  addSide(a.army, b.army);
+  addSide(a.veteran, b.veteran);
+  addSide(a.unattributed, b.unattributed);
+  addSide(a.total, b.total);
+  a.zeroLeadAds += b.zeroLeadAds;
+  a.ads += b.ads;
+  return a;
+}
+
+/** Sum of many splits (a new object). */
+export function sumSplits(list: Iterable<SplitTotals>): SplitTotals {
+  const out = emptySplit();
+  for (const s of list) addSplit(out, s);
+  return out;
+}
+
+export interface SideMetrics {
+  /** Spend / leads; null without spend or leads. */
+  cpl: number | null;
+  cps: number | null;
+  cpw: number | null;
+  /** Revenue / spend; null without spend. */
+  roas: number | null;
+}
+const div = (a: number, b: number): number | null => (b > 0 ? a / b : null);
+export function metricsOf(f: SideFigures): SideMetrics {
+  return { cpl: f.spend > 0 ? div(f.spend, f.leads) : null, cps: f.spend > 0 ? div(f.spend, f.submissions) : null, cpw: f.spend > 0 ? div(f.spend, f.won) : null, roas: f.spend > 0 ? f.revenue / f.spend : null };
+}
+
+/** The difference between two splits, part by part, as |a - b| per figure (for the reconcile check). */
+export function splitDiffs(a: SplitTotals, b: SplitTotals, label: string, tolerance = 0.01): string[] {
+  const out: string[] = [];
+  for (const part of ["army", "veteran", "unattributed", "total"] as const) {
+    for (const k of ["spend", "leads", "submissions", "won", "lost", "revenue"] as const) {
+      const x = a[part][k];
+      const y = b[part][k];
+      const tol = k === "spend" || k === "revenue" ? tolerance : 0;
+      if (Math.abs(x - y) > tol) out.push(`${label}: ${part} ${k} ${x.toFixed(2)} vs ${y.toFixed(2)}`);
+    }
+  }
+  return out;
+}
+
+// ---- funder windows ----------------------------------------------------------------------------------
+
+/** True when a day (YYYY-MM-DD) is on or after the funder's first day. */
+export function inFunderWindow(dayKey: string, sinceKey: string): boolean {
+  return dayKey >= sinceKey;
+}
+
+export interface MonthWindow {
+  /** "YYYY-MM" */
+  key: string;
+  /** "Jul 2026" */
+  label: string;
+  /** First day counted (inclusive, YYYY-MM-DD): the funder's first day for the first month, else the 1st. */
+  since: string;
+  /** Last day counted (inclusive, YYYY-MM-DD): the month's last day, or `untilKey` for the current month. */
+  until: string;
+  /** True when the window is not a whole calendar month (the first month, or the month in progress). */
+  partial: boolean;
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const pad2 = (n: number) => String(n).padStart(2, "0");
+/** Days in a month (UTC arithmetic on the calendar only; no timezone involved). */
+export function daysInMonth(y: number, m: number): number {
+  return new Date(Date.UTC(y, m, 0)).getUTCDate();
+}
+
+/**
+ * Calendar months from the funder's first day to `untilKey` (both inclusive,
+ * YYYY-MM-DD). The first window starts on the funder's day, the last ends on
+ * `untilKey`; every other window is a whole month. Empty when until < since.
+ */
+export function monthWindows(sinceKey: string, untilKey: string): MonthWindow[] {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(sinceKey) || !/^\d{4}-\d{2}-\d{2}$/.test(untilKey) || untilKey < sinceKey) return [];
+  const out: MonthWindow[] = [];
+  let y = Number(sinceKey.slice(0, 4));
+  let m = Number(sinceKey.slice(5, 7));
+  for (let guard = 0; guard < 600; guard++) {
+    const key = `${y}-${pad2(m)}`;
+    const first = `${key}-01`;
+    const last = `${key}-${pad2(daysInMonth(y, m))}`;
+    const since = first < sinceKey ? sinceKey : first;
+    const until = last > untilKey ? untilKey : last;
+    out.push({ key, label: `${MONTHS[m - 1]} ${y}`, since, until, partial: since !== first || until !== last });
+    if (last >= untilKey) break;
+    m += 1;
+    if (m > 12) {
+      m = 1;
+      y += 1;
+    }
+  }
+  return out;
+}
+
+/** The window for one month key ("YYYY-MM") clipped to the funder's first day and to `untilKey`; null when the month is wholly before the funder or after today. */
+export function monthWindow(monthKey: string, sinceKey: string, untilKey: string): MonthWindow | null {
+  if (!/^\d{4}-\d{2}$/.test(monthKey)) return null;
+  return monthWindows(sinceKey, untilKey).find((w) => w.key === monthKey) ?? null;
+}

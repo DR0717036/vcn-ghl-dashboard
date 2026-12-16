@@ -1,0 +1,41 @@
+// GET /api/admin/marketing/pdf?range=<key>[&from=YYYY-MM-DD&to=YYYY-MM-DD][&inline=1]
+// (inline=1 opens the PDF in the browser tab instead of downloading it)
+// The Marketing report as a PDF for one date range (owner request
+// 2026-12-16; docs/DECISIONS.md #108): the account cards, the active ads,
+// the enrollments by ad and the NGT section. Drawn on the server
+// (src/lib/marketing/pdf.ts) with no browser involved, so it works on the
+// host. Admins only; reads the local cache only; never GHL or Meta.
+
+import { NextResponse } from "next/server";
+import { fmtDateTime, fmtRangeShort, isRangeKey, resolveRange, type RangeKey } from "@/lib/dates";
+import { getState } from "@/lib/db";
+import { isDenied, requireAdminApi } from "@/lib/guard";
+import { activeAds, enrollmentsByAd, ngtData, splitCards } from "@/lib/marketing/outcomes";
+import { renderMarketingPdf } from "@/lib/marketing/pdf";
+
+export const dynamic = "force-dynamic";
+
+export async function GET(req: Request): Promise<NextResponse> {
+  const user = await requireAdminApi();
+  if (isDenied(user)) return user;
+  const sp = new URL(req.url).searchParams;
+  const inline = sp.get("inline") === "1";
+  const rangeParam = sp.get("range") ?? undefined;
+  const key: RangeKey = isRangeKey(rangeParam) ? rangeParam : "this_month";
+  const now = new Date();
+  const range = resolveRange(key, now, { from: sp.get("from") ?? undefined, to: sp.get("to") ?? undefined });
+  const metaAsOf = getState("meta:last_ok_at");
+  const pdf = renderMarketingPdf({
+    rangeLabel: range.label,
+    rangeText: fmtRangeShort(range.start, range.end, true),
+    prevText: fmtRangeShort(range.prevStart, range.prevEnd, true),
+    generatedAt: fmtDateTime(now),
+    metaAsOf: metaAsOf ? fmtDateTime(metaAsOf) : null,
+    cards: splitCards(range),
+    active: activeAds(range, now),
+    enrollments: enrollmentsByAd(range),
+    ngt: ngtData(now),
+  });
+  const name = `marketing-${key}${key === "custom" ? `-${sp.get("from") ?? ""}-${sp.get("to") ?? ""}` : ""}.pdf`.replace(/[^a-z0-9._-]/gi, "");
+  return new NextResponse(new Uint8Array(pdf), { headers: { "Content-Type": "application/pdf", "Content-Disposition": `${inline ? "inline" : "attachment"}; filename="${name}"`, "Cache-Control": "private, no-store" } });
+}

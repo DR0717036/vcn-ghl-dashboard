@@ -24,6 +24,9 @@ import { computeCurrentPrograms, computeHeadline, wonOpps } from "@/lib/wonRow";
 import { computeStatusCards } from "@/lib/appointments";
 import { groupsFor, NO_GROUP } from "@/lib/marketing/data";
 import { byAdData } from "@/lib/marketing/byAd";
+import { ngtData, splitCards } from "@/lib/marketing/outcomes";
+import { splitDiffs, sumSplits } from "@/lib/marketing/split";
+import { nyDayKey } from "@/lib/dates";
 import { kpiNewLeads } from "@/lib/metrics";
 import type { Rep } from "@/lib/reps";
 import type { DateRange } from "@/lib/dates";
@@ -100,7 +103,28 @@ export interface MarketingCheck {
   unmappedInConnected: number;
   /** The "By ad" table: in every grouping the rows' leads, submissions and wons add up to the funnel's totals. */
   byAd: Record<"ad" | "adset" | "campaign", { rows: number; leads: number; submissions: number; won: number; spend: number }>;
+  /** The Army vs Veteran split cards (decision #108): the account cards must add up to the All accounts card in every part, the All card plus the contacts outside the cards must equal the funnel, the All card's spend must equal the ad-level spend, and the NGT month for the range must equal the All card. */
+  split: {
+    accounts: SplitCardCheck[];
+    all: SplitCardCheck;
+    outside: { leads: number; submissions: number; won: number };
+    ngt: { months: number; spend: number; vetSpend: number; vetWon: number; monthSpend: number | null };
+  };
   diffs: string[];
+}
+
+export interface SplitCardCheck {
+  masked: string;
+  label: string;
+  spend: number;
+  armySpend: number;
+  vetSpend: number;
+  unattrSpend: number;
+  leads: number;
+  submissions: number;
+  won: number;
+  lost: number;
+  revenue: number;
 }
 
 function marketingCheck(range: DateRange, subsTotal: number | null): MarketingCheck {
@@ -143,6 +167,26 @@ function marketingCheck(range: DateRange, subsTotal: number | null): MarketingCh
     if (byAd[v].won !== g.all.enrollments) diffs.push(`By ad (${v}): rows' wons ${byAd[v].won} do not add up to the funnel's ${g.all.enrollments}`);
   }
   if (ba.totals.leads !== g.all.leads || ba.totals.submissions !== g.all.submissions || ba.totals.won !== g.all.enrollments) diffs.push(`By ad totals (${ba.totals.leads} / ${ba.totals.submissions} / ${ba.totals.won}) differ from the funnel (${g.all.leads} / ${g.all.submissions} / ${g.all.enrollments})`);
+  // The split cards (decision #108): parts add up to the whole, the whole plus the outside contacts equals the funnel, spend equals the ad-level spend.
+  const sc = splitCards(range);
+  const card = (c: (typeof sc)["all"]): SplitCardCheck => ({ masked: c.masked, label: c.label, spend: c.split.total.spend, armySpend: c.split.army.spend, vetSpend: c.split.veteran.spend, unattrSpend: c.split.unattributed.spend, leads: c.split.total.leads, submissions: c.split.total.submissions, won: c.split.total.won, lost: c.split.total.lost, revenue: c.split.total.revenue });
+  diffs.push(...splitDiffs(sumSplits(sc.accounts.map((c) => c.split)), sc.all.split, "split cards: accounts summed vs All accounts"));
+  for (const part of ["army", "veteran", "unattributed"] as const) if (Math.abs(sc.all.split[part].spend - sc.accounts.reduce((s, c) => s + c.split[part].spend, 0)) > 0.01) diffs.push(`split cards: ${part} spend does not add up across accounts`);
+  if (Math.abs(sc.all.split.army.spend + sc.all.split.veteran.spend + sc.all.split.unattributed.spend - sc.all.split.total.spend) > 0.01) diffs.push(`split cards: Army + Veteran + unattributed spend ${(sc.all.split.army.spend + sc.all.split.veteran.spend + sc.all.split.unattributed.spend).toFixed(2)} differs from the total ${sc.all.split.total.spend.toFixed(2)}`);
+  if (sc.all.split.total.leads + sc.outside.leads !== g.all.leads) diffs.push(`split cards' leads ${sc.all.split.total.leads} plus outside ${sc.outside.leads} differ from the funnel's ${g.all.leads}`);
+  if (sc.all.split.total.submissions + sc.outside.submissions !== g.all.submissions) diffs.push(`split cards' submissions ${sc.all.split.total.submissions} plus outside ${sc.outside.submissions} differ from the funnel's ${g.all.submissions}`);
+  if (sc.all.split.total.won + sc.outside.won !== g.all.enrollments) diffs.push(`split cards' wons ${sc.all.split.total.won} plus outside ${sc.outside.won} differ from the funnel's ${g.all.enrollments}`);
+  if (Math.abs(sc.all.split.total.spend - byAd.ad.spend) > 0.05) diffs.push(`split cards' spend ${sc.all.split.total.spend.toFixed(2)} differs from the ad-level spend ${byAd.ad.spend.toFixed(2)}`);
+  if (sc.all.split.total.revenue !== sc.all.split.army.won * sc.value.army + sc.all.split.veteran.won * sc.value.veteran) diffs.push(`split cards: revenue ${sc.all.split.total.revenue} is not won x value`);
+  // The NGT months: their sum is the headline, and the month matching a whole-month or month-to-date range equals the All accounts card.
+  const ngt = ngtData(new Date());
+  const monthSum = ngt.months.reduce((s, m) => s + m.split.total.spend, 0);
+  if (Math.abs(monthSum - ngt.total.total.spend) > 0.05) diffs.push(`NGT months' spend ${monthSum.toFixed(2)} differs from the NGT total ${ngt.total.total.spend.toFixed(2)}`);
+  const monthKey = nyDayKey(range.start).slice(0, 7);
+  const ngtMonth = range.key === "this_month" || range.key === "last_month" ? (ngt.months.find((m) => m.key === monthKey) ?? null) : null;
+  if (ngtMonth && !ngtMonth.partial && Math.abs(ngtMonth.split.total.spend - sc.all.split.total.spend) > 0.05) diffs.push(`NGT ${ngtMonth.label} spend ${ngtMonth.split.total.spend.toFixed(2)} differs from the All accounts card ${sc.all.split.total.spend.toFixed(2)}`);
+  if (ngtMonth && !ngtMonth.partial && Math.abs(ngtMonth.split.veteran.spend - sc.all.split.veteran.spend) > 0.05) diffs.push(`NGT ${ngtMonth.label} Veteran spend ${ngtMonth.split.veteran.spend.toFixed(2)} differs from the All accounts card ${sc.all.split.veteran.spend.toFixed(2)}`);
+  if (ngtMonth && ngtMonth.partial && ngtMonth.since === `${monthKey}-01` && Math.abs(ngtMonth.split.total.spend - sc.all.split.total.spend) > 0.05) diffs.push(`NGT ${ngtMonth.label} (to date) spend ${ngtMonth.split.total.spend.toFixed(2)} differs from the All accounts card ${sc.all.split.total.spend.toFixed(2)}`);
   return {
     leads: { page: g.all.leads, dashboard: leadsCard },
     appointments: { page: g.all.appointments, dashboard: booked },
@@ -154,6 +198,7 @@ function marketingCheck(range: DateRange, subsTotal: number | null): MarketingCh
     accounts: g.accounts.map((a) => ({ masked: a.masked, label: a.label, campaign: a.groupKey, spend: a.meta.spend, accountSpend: a.accountSpend, metaLeads: a.meta.leads })),
     unmappedInConnected: g.unmappedInConnected,
     byAd,
+    split: { accounts: sc.accounts.map(card), all: card(sc.all), outside: { leads: sc.outside.leads, submissions: sc.outside.submissions, won: sc.outside.won }, ngt: { months: ngt.months.length, spend: ngt.total.total.spend, vetSpend: ngt.total.veteran.spend, vetWon: ngt.total.veteran.won, monthSpend: ngtMonth ? ngtMonth.split.total.spend : null } },
     diffs,
   };
 }

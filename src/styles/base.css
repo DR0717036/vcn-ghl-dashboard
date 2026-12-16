@@ -7053,3 +7053,113 @@ tr:hover .lb-viewas,
   min-width: 160px;
   max-width: 280px;
 }
+
+/* ---- Marketing: Army vs Veteran split cards, active ads, enrollments, NGT, exports (decision 108) ---- */
+.mkt-split-wrap {
+  display: contents;
+}
+.mkt-split td.rep-name b {
+  font-weight: 700;
+}
+.mkt-split td.num b {
+  font-size: 14px;
+}
+.mkt-delta {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.mkt-badge {
+  margin-left: 8px;
+  vertical-align: middle;
+  font-size: 10px;
+}
+tr.mkt-flagged td {
+  background: var(--status-warn-bg);
+}
+.band-dark tr.mkt-flagged td {
+  background: rgba(224, 161, 0, 0.1);
+}
+.mkt-flag-list {
+  margin: 10px 0 0;
+  padding-left: 18px;
+}
+.mkt-flag-list li {
+  margin: 2px 0;
+}
+.mkt-export {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 28px;
+  align-items: center;
+  margin: 0 0 var(--s-4);
+}
+.mkt-export-form {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.mkt-select {
+  background: var(--surface-dark-raised);
+  color: var(--text-primary);
+  border: 1px solid var(--border-dark);
+  border-radius: var(--r-btn);
+  padding: 7px 10px;
+  font: inherit;
+  font-size: var(--text-small);
+}
+.band-light .mkt-select {
+  background: var(--surface-raised);
+  color: var(--text-primary);
+  border-color: var(--border);
+}
+.mkt-split,
+.mkt-active-table,
+.mkt-enroll-table,
+.mkt-ngt-table {
+  width: 100%;
+}
+.mkt-active-table td.rep-name,
+.mkt-enroll-table td.rep-name,
+.mkt-ngt-table td.rep-name {
+  white-space: normal;
+  min-width: 180px;
+}
+.mkt-split {
+  table-layout: fixed;
+}
+.mkt-split th:first-child,
+.mkt-split td:first-child {
+  width: 27%;
+  padding-right: var(--s-2);
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+}
+.mkt-split th,
+.mkt-split td {
+  padding: 0 6px;
+  height: 50px;
+}
+.mkt-split td.rep-name {
+  font-size: 13px;
+}
+.mkt-split td.num,
+.mkt-split td.num b {
+  font-size: 13px;
+}
+.mkt-split .mkt-delta {
+  white-space: normal;
+  font-size: 10.5px;
+}
+.kpi-line .mkt-delta {
+  display: inline;
+  font-size: inherit;
+}
+.mkt-split.rep-table {
+  min-width: 0;
+  margin-top: var(--s-2);
+}

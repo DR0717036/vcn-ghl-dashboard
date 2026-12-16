@@ -1,0 +1,20 @@
+{
+  "_comment": "Business figures behind the Marketing page's Army vs Veteran split, the per-account cards, the NGT section and the PDF exports (owner request 2026-12-16; docs/DECISIONS.md #108). Read on every request, so an edit needs no restart. enrollmentValue: the dollars VCN earns per won opportunity, by lead type (veteran / army); revenue on the page = won count x this figure, never GHL's Opportunity Value. funder: who funds the ad spend; since = the first day (YYYY-MM-DD, America/New_York) the funder's spend is counted; covers = a note (every connected ad account is counted); earnsFrom = the lead types whose outcomes earn for the funder (the rest is shown as 'not NGT-earning'). No payment or card details belong anywhere in this project. leadTypes: army = a contact carrying any of these tags (lowercase), veteran = any of these; a contact with neither is 'unknown' and its share of spend is reported as 'unattributed'; a contact tagged both army and veteran is also counted as unknown (ambiguous), and the page says how many. lost: how Lost is detected = the contact's live opportunity has status 'lost', the same rule as the Leads band (opportunity status, never a stage name).",
+  "enrollmentValue": {
+    "veteran": 1500,
+    "army": 1160
+  },
+  "funder": {
+    "name": "NGT",
+    "since": "2026-07-20",
+    "covers": "all ad accounts",
+    "earnsFrom": ["veteran"]
+  },
+  "leadTypes": {
+    "army": ["army"],
+    "veteran": ["veteran"]
+  },
+  "lost": {
+    "rule": "opportunity status = lost (the contact's live opportunity, program pipelines preferred), as the Leads band counts it"
+  }
+}

@@ -4,7 +4,9 @@
 // scorecard uses. Admins only by default (config/pages.json).
 //
 // Bands, same design system as the scorecard: Alerts · Overview tiles ·
-// Funnel by campaign · Trend · Campaign / ad set / ad tables · Lead quality.
+// Army vs Veteran by account (split cards, active ads, enrollments by ad, the
+// PDF exports) · NGT · Funnel by campaign · Trend · Campaign / ad set / ad
+// tables · Lead quality. Decision #108 added the split, NGT and export parts.
 
 import { fmtDateTime, fmtRange, isRangeKey, resolveRange, type RangeKey } from "@/lib/dates";
 import { chartSeries } from "@/lib/design";
@@ -27,7 +29,14 @@ import Motion from "../Motion";
 import RangePicker from "../RangePicker";
 import Reveal from "../Reveal";
 import type { Section } from "../sections";
+import ActiveAdsTable from "./ActiveAdsTable";
 import ByAdTable from "./ByAdTable";
+import EnrollmentsTable from "./EnrollmentsTable";
+import ExportBar from "./ExportBar";
+import NgtCard from "./NgtCard";
+import SplitCards from "./SplitCards";
+import { businessConfig } from "@/lib/marketing/business";
+import { activeAds, enrollmentsByAd, ngtData, splitCards } from "@/lib/marketing/outcomes";
 import FunnelTable from "./FunnelTable";
 import { byAdData, DUP_DAYS, DUP_WINDOW_MINUTES, recentDuplicates } from "@/lib/marketing/byAd";
 import { isOnMeta } from "@/lib/marketing/config";
@@ -41,6 +50,8 @@ const first = (v: string | string[] | undefined): string | undefined => (Array.i
 
 const MKT_SECTIONS: Record<string, Section> = {
   overview: { id: "mkt-overview", name: "Overview", desc: "Spend, leads, cost per step, ROAS and true cost", icon: "marketing" },
+  split: { id: "mkt-split", name: "Army vs Veteran by account", desc: "Spend split by lead outcome share · active ads · enrollments by ad · PDF exports", icon: "won" },
+  ngt: { id: "mkt-ngt-band", name: "NGT · funder", desc: "Spend funded since the funder's first day and the Veteran share", icon: "invoices" },
   funnel: { id: "mkt-funnel", name: "Funnel by campaign", desc: "Spend → leads → appointments → submissions → enrollments", icon: "leads" },
   trend: { id: "mkt-trend", name: "Trend", desc: "Spend against submissions, week by week", icon: "activity" },
   tables: { id: "mkt-tables", name: "Campaigns, ad sets and ads", desc: "Delivery, cost and results by level", icon: "submissions" },
@@ -66,6 +77,11 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pr
   const d = computeMarketing(range, now, alerts);
   const byAd = byAdData(range, cfg);
   const dups = recentDuplicates(now);
+  const biz = businessConfig();
+  const cards = splitCards(range, cfg, biz);
+  const act = activeAds(range, now, cfg, biz);
+  const enr = enrollmentsByAd(range, cfg, biz);
+  const ngt = ngtData(now, cfg, biz);
   const hasMeta = Boolean(d.metaAsOf);
   const prevLabel = range.partial ? "same elapsed portion of the prior period" : "prior period";
 
@@ -166,6 +182,39 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pr
           <p className="note">
             Mapped campaigns only ({cfg.campaigns.filter((g) => isOnMeta(g, cfg)).map((g) => g.label).join(", ") || "none"}); change is against the {prevLabel}. {d.notes[0]}
           </p>
+        </div>
+      </section>
+
+      <section className="band band-dark" id={MKT_SECTIONS.split.id}>
+        <div className="band-inner">
+          <BandHeading s={MKT_SECTIONS.split} />
+          <ExportBar rangeKey={key} from={from} to={to} months={ngt.months} funderName={ngt.name} />
+          <SplitCards data={cards} />
+          <div className="stat kpi reveal mkt-tables-card" data-kpi="mkt-active">
+            <div className="kpi-head">
+              <div className="kpi-head-row">
+                <div className="label">Active ads</div>
+              </div>
+              <div className="kpi-sub note">Only ads Meta reports as ACTIVE · status, budget, days running, spend and what the ads produced in GHL · cheapest submission first; the three best badged, spend without a submission flagged</div>
+            </div>
+            <ActiveAdsTable data={act} rangeLabel={range.label} />
+          </div>
+          <div className="stat kpi reveal mkt-tables-card" data-kpi="mkt-enroll">
+            <div className="kpi-head">
+              <div className="kpi-head-row">
+                <div className="label">Enrollments by ad</div>
+              </div>
+              <div className="kpi-sub note">Every ad that produced at least one won in the range · won count, cost per won, revenue (won × enrollment value) and ROAS</div>
+            </div>
+            <EnrollmentsTable data={enr} rangeLabel={range.label} value={cards.value} />
+          </div>
+        </div>
+      </section>
+
+      <section className="band band-light" id={MKT_SECTIONS.ngt.id}>
+        <div className="band-inner">
+          <BandHeading s={MKT_SECTIONS.ngt} />
+          <NgtCard ngt={ngt} />
         </div>
       </section>
 

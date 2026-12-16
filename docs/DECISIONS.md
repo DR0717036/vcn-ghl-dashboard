@@ -1959,3 +1959,58 @@ the build brief. Newest at the bottom. Each entry has the date it was decided.
     tests/ad-attribution.test.mjs covers the field-id lookup, the three-level
     join and the duplicate detection without a server. Read-only against GHL
     and Meta.
+
+108. **Marketing: Army vs Veteran split by lead outcome share, per-account
+    cards, active ads, enrollments by ad, the NGT funder section, PDF exports
+    and a Marketing section in both emails (owner request 2026-12-16).** The
+    business figures live in a new config/marketing-business.json, read on
+    every request: the dollars VCN earns per won (veteran 1,500, army 1,160),
+    the funder (NGT, since 2026-07-20, every ad account, earning from the
+    Veteran side; no payment details anywhere), the tags that make a contact
+    an Army or a Veteran lead, and the Lost rule (the contact's live
+    opportunity has status lost, the Leads band's rule). The split
+    (src/lib/marketing/split.ts, pure): for each ad, count its GHL leads
+    tagged army, veteran or neither, and divide the ad's spend in those
+    proportions; the unknown leads' share, and an ad with spend but no lead,
+    are "unattributed". Ad sets, campaigns, accounts and All accounts are
+    sums of their ads, so the parts always add up. Per side: spend, leads,
+    submissions, won, lost, cost per lead / submission / won, revenue = won x
+    the enrollment value (never GHL's Opportunity Value) and ROAS = revenue /
+    spend. A contact reaches an ad by the same join as the By ad table (AD
+    ID, then Adset ID, then Campaign ID); a contact known only to an ad set
+    or campaign adds to its account's counts without spend; a contact with no
+    Meta id is outside the cards, and the page says how many (the cards plus
+    those equal the funnel). A contact tagged both army and veteran is
+    ambiguous and counted as unknown; the page says how many. Cards: one per
+    ad account and one for All accounts, each with Army / Veteran /
+    Unattributed / Total and the change against the prior period under every
+    figure. Active ads: only ads Meta reports ACTIVE (effective_status), with
+    budget (the ad set's, or the campaign's when the campaign holds it), days
+    since Meta's created time, spend, leads by type, submissions, won, costs;
+    cheapest submission first, the three best badged, and any ad with spend
+    above twice its account's average cost per submission and no submission
+    flagged. Enrollments by ad: every ad with a won in the range, with cost
+    per won, revenue and ROAS. NGT: total spend funded since the funder's
+    first day across every account, the Veteran share by outcome share,
+    Veteran leads / submissions / won and cost per Veteran won, Army plus
+    unattributed as "not NGT-earning", month by month (the first month starts
+    on the funder's day, the current month runs to today). Exports: "Export
+    PDF" (the cards, active ads, enrollments by ad and NGT for the page's
+    range) and "Export NGT monthly PDF" (one month, Veteran figures and the
+    not-earning total only), drawn on the server by src/lib/pdf/core.ts (no
+    dependency; the payroll invoice now shares that writer) in the dark
+    theme. Both emails gain month-to-date spend, leads, submissions, won,
+    cost per submission and cost per won, Army vs Veteran, the three
+    cheapest active ads and the flagged ads (the Sunday report inside its
+    Marketing section, the Wednesday check-in in a new section). Admins only;
+    reps' pages unchanged. /api/admin/reconcile and tests/reconcile.test.mjs
+    check that the account cards add up to the All card in every part, that
+    the All card plus the outside contacts equal the funnel, that the All
+    card's spend equals the ad-level spend, that the NGT months add up to
+    the headline and the range's month equals the All card, that the
+    rendered page carries the same figures, that no new section mentions
+    Opportunity Value, and that both PDF routes answer a PDF to an admin and
+    refuse a visitor. tests/marketing-split.test.mjs covers the split
+    (unknown leads, zero-lead ads, exact sums), the NGT day boundary and
+    month windows, and the roll-up rule without a server. Read-only against
+    GHL and Meta.
