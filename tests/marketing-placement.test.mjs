@@ -108,3 +108,15 @@ describe("account-level split: every lead on the account shares its spend", () =
     assert.equal(all.ads, 2);
   });
 });
+
+describe("account-level split: rounding residue", () => {
+  test("with no unknown-type lead the unattributed spend is exactly zero, never a negative zero (printed as -0.00)", () => {
+    const ad = (spend, leads) => ({ ...split.emptyOutcome(), spend, leads });
+    for (const spend of [100, 9441.6, 0.3, 1234.57]) {
+      const s = split.accountSplit([ad(spend, { army: 1, veteran: 2, unknown: 0 })], [], { army: 1160, veteran: 1500 });
+      assert.ok(s.unattributed.spend >= 0 && !Object.is(s.unattributed.spend, -0), `spend ${spend}: unattributed ${s.unattributed.spend}`);
+      assert.equal(s.unattributed.spend.toFixed(2), "0.00");
+      assert.ok(Math.abs(s.army.spend + s.veteran.spend + s.unattributed.spend - spend) < 1e-6, "parts still add up to the spend");
+    }
+  });
+});

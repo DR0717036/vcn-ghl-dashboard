@@ -2223,3 +2223,36 @@ the build brief. Newest at the bottom. Each entry has the date it was decided.
     label, as the brief requires for every GHL dollar amount. The ROAS that
     remains on the Marketing page is revenue ÷ spend on the account cards,
     the enrollments table and the NGT section.
+
+113. **Ask AI / CMO on claude-fable-5-2; weekly newer-model notice (owner
+    request 2026-12-17).** The CMO mode now runs on claude-fable-5-2, set as
+    cmoModel in config/assistant.json (the weekly narrative keeps model =
+    claude-sonnet-5-5); nothing in the code names a model. Per Anthropic's
+    Fable 5.2 migration guide the request we already sent is accepted
+    unchanged: no thinking parameter (adaptive thinking is always on and
+    cannot be disabled; a budget would be a 400), output_config.effort
+    (all five levels; cmoEffort may now be xhigh or max too, medium stays
+    the setting), no temperature / top_p / top_k, no prefill, no tools, the
+    16,000-token cap and streaming. The answer header on the Ask AI page
+    shows the model the API actually answered with plus the tokens in and
+    out and an estimated cost, computed from pricingPerMillion in
+    config/assistant.json (Fable 5.2: $8 in / $40 out per million; the
+    server log carries the same line); the estimate is null for a model
+    with no price there. The stream reader keeps the usage figures from
+    message_start and message_delta. Server-side refusal fallbacks
+    (fallbacks: "default", a beta) were considered and not added: the CMO
+    is recommend-only and a refusal is reported in words; it can be added
+    later if one ever occurs. Weekly check: when the Sunday report is built
+    (the same scheduler and send as the email), src/lib/weeklyReport/
+    modelCheck.ts reads Anthropic's models list once (GET /v1/models, read
+    only, every page, cached six days in the state table so previews do not
+    call it each time, the previous good result kept on an API error) and
+    src/lib/modelVersions.ts compares the ids inside the configured model's
+    family ("claude-<family>-<version>", versions compared numerically, an
+    8-digit date suffix ignored, only active models): a newer one adds the
+    footer line "Newer model available: <id> (configured: <id>)." to the
+    Sunday email in HTML and text, and the host check (action=check) shows
+    the last result. Nothing switches the model automatically. Tests:
+    tests/cmo.test.mjs covers the usage capture and the version comparison
+    (same family only, newest of several, deprecated ignored, dated alias
+    not newer, configured newest → no notice).

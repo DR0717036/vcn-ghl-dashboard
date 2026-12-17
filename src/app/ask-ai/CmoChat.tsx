@@ -21,6 +21,8 @@ interface Turn {
   model?: string;
   error?: string;
   meta?: { chars: number; adsListed: number; adsSummarised: number; truncated: boolean; durationMs: number };
+  /** Tokens the API reported and the estimated cost (config/assistant.json pricingPerMillion). */
+  usage?: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; costUsd: number | null };
 }
 
 interface QaEntry {
@@ -184,12 +186,12 @@ export default function CmoChat({ rangeKey, from, to, rangeLabel, prompts, model
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ messages: next.map((t) => ({ role: t.role, content: t.content })), range: rangeKey, from, to }),
       });
-      const body = (await res.json()) as { ok?: boolean; reply?: string; questions?: string[]; model?: string; error?: string; context?: { chars: number; adsListed: number; adsSummarised: number; truncated: boolean }; durationMs?: number };
+      const body = (await res.json()) as { ok?: boolean; reply?: string; questions?: string[]; model?: string; error?: string; context?: { chars: number; adsListed: number; adsSummarised: number; truncated: boolean }; durationMs?: number; usage?: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; costUsd: number | null } };
       if (!res.ok || !body.ok) {
         setTurns([...next, { role: "assistant", content: "", title, error: body.error ?? `The CMO did not answer (${res.status}).` }]);
         return;
       }
-      setTurns([...next, { role: "assistant", content: body.reply ?? "", title, questions: body.questions ?? [], model: body.model, meta: body.context ? { ...body.context, durationMs: body.durationMs ?? 0 } : undefined }]);
+      setTurns([...next, { role: "assistant", content: body.reply ?? "", title, questions: body.questions ?? [], model: body.model, usage: body.usage, meta: body.context ? { ...body.context, durationMs: body.durationMs ?? 0 } : undefined }]);
     } catch (e) {
       setTurns([...next, { role: "assistant", content: "", title, error: `The CMO did not answer: ${(e as Error).message}` }]);
     } finally {
@@ -264,6 +266,7 @@ export default function CmoChat({ rangeKey, from, to, rangeLabel, prompts, model
               <div className="cmo-who">
                 CMO{t.model ? ` · ${t.model}` : ""}
                 {t.meta ? ` · saw ${t.meta.adsListed} ads in full${t.meta.adsSummarised ? ` and ${t.meta.adsSummarised} summarised` : ""} · ${Math.round(t.meta.durationMs / 1000)}s` : ""}
+                {t.usage ? ` · ${t.usage.inputTokens.toLocaleString("en-US")} in / ${t.usage.outputTokens.toLocaleString("en-US")} out tokens${t.usage.costUsd === null ? "" : ` · ≈ $${t.usage.costUsd.toFixed(2)}`}` : ""}
               </div>
               {t.error ? (
                 <div className="callout callout-bad">

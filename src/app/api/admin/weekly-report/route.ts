@@ -28,6 +28,7 @@ import { verifyGmail } from "@/lib/mailer";
 import { allowedEmails, isHistoryImportAdmin } from "@/lib/users";
 import { nextScheduledInstant, scheduleLabel, weekStartFromKey, weeklyReportConfig, type ReportTheme } from "@/lib/weeklyReport/config";
 import { checkAnthropic } from "@/lib/weeklyReport/narrative";
+import { lastModelCheck } from "@/lib/weeklyReport/modelCheck";
 import { repPhotoAssets } from "@/lib/weeklyReport/render";
 import { defaultWeekStart, renderReport, sendWeeklyReport, type ReportKind } from "@/lib/weeklyReport/send";
 
@@ -77,6 +78,8 @@ async function hostCheck(now: Date) {
     recipients: cfg.recipients,
     theme: cfg.theme,
     recentSends: sends,
+    // The last weekly check of Anthropic's models list against the CMO model (decision #113); null before the first Sunday report is built.
+    modelCheck: lastModelCheck(),
   };
 }
 

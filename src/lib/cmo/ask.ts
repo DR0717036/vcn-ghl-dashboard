@@ -32,15 +32,21 @@ export interface CmoAnswer {
   systemChars: number;
   durationMs: number;
   stopReason?: string;
+  /** Tokens the API reported for this answer and the estimated cost from config/assistant.json pricingPerMillion (null when the model has no price there). */
+  usage?: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; costUsd: number | null };
 }
 
 interface CmoSettings {
   model: string;
   maxTokens: number;
   timeoutSeconds: number;
-  /** How hard the model thinks before writing (low | medium | high); thinking is always on for this model family and counts against maxTokens. */
-  effort: "low" | "medium" | "high";
+  /** How hard the model thinks before writing (low | medium | high | xhigh | max); thinking is always on for this model family and counts against maxTokens. */
+  effort: CmoEffort;
+  /** Dollars per million input / output tokens per model id, for the cost estimate only. */
+  pricing: Record<string, { input: number; output: number }>;
 }
+export type CmoEffort = "low" | "medium" | "high" | "xhigh" | "max";
+const EFFORTS: readonly CmoEffort[] = ["low", "medium", "high", "xhigh", "max"];
 
 /** config/assistant.json: the shared model; cmoMaxTokens (default 16000: the model thinks before it writes and both count), cmoEffort (default medium) and cmoTimeoutSeconds (default 240) for this mode. */
 export function cmoSettings(): CmoSettings {
@@ -52,8 +58,23 @@ export function cmoSettings(): CmoSettings {
     raw = {};
   }
   const int = (v: unknown, lo: number, hi: number, d: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.round(v))) : d);
-  const effort = raw.cmoEffort === "low" || raw.cmoEffort === "high" ? raw.cmoEffort : "medium";
-  return { model: typeof raw.cmoModel === "string" && raw.cmoModel.trim() ? raw.cmoModel.trim() : base.model, maxTokens: int(raw.cmoMaxTokens, 2000, 64000, 16000), timeoutSeconds: int(raw.cmoTimeoutSeconds, 10, 600, 240), effort };
+  const effort: CmoEffort = EFFORTS.includes(raw.cmoEffort as CmoEffort) ? (raw.cmoEffort as CmoEffort) : "medium";
+  const pricing: Record<string, { input: number; output: number }> = {};
+  const pr = raw.pricingPerMillion;
+  if (pr && typeof pr === "object") {
+    for (const [id, v] of Object.entries(pr as Record<string, unknown>)) {
+      const o = v as { input?: unknown; output?: unknown };
+      if (typeof o?.input === "number" && typeof o?.output === "number" && o.input >= 0 && o.output >= 0) pricing[id] = { input: o.input, output: o.output };
+    }
+  }
+  return { model: typeof raw.cmoModel === "string" && raw.cmoModel.trim() ? raw.cmoModel.trim() : base.model, maxTokens: int(raw.cmoMaxTokens, 2000, 64000, 16000), timeoutSeconds: int(raw.cmoTimeoutSeconds, 10, 600, 240), effort , pricing };
+}
+
+/** The estimated dollars for one answer from the tokens the API reported; null when the model has no entry in pricingPerMillion. Cache reads are priced at a tenth of input (Anthropic's rule), cache writes at 1.25x. */
+export function estimateCostUsd(model: string, usage: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number }, pricing: Record<string, { input: number; output: number }>): number | null {
+  const p = pricing[model] ?? pricing[model.replace(/-\d{8}$/, "")];
+  if (!p) return null;
+  return (usage.inputTokens * p.input + usage.cacheReadTokens * p.input * 0.1 + usage.cacheWriteTokens * p.input * 1.25 + usage.outputTokens * p.output) / 1_000_000;
 }
 
 /** Chat history kept per request (characters), oldest turns dropped first. */
@@ -103,12 +124,15 @@ export async function askCmo(range: DateRange, turns: ChatTurn[], fetchImpl: typ
       return { ok: false, reply: "", questions: [], error: `The Anthropic API answered ${res.status}: ${body}`, ...meta, durationMs: Date.now() - t0 };
     }
     const ev = await readMessageStream(res);
-    if (ev.error) return { ok: false, reply: "", questions: [], error: `The Anthropic API reported an error mid-answer: ${ev.error}`, ...meta, model: ev.model ?? cfg.model, durationMs: Date.now() - t0 };
-    if (ev.stopReason === "refusal") return { ok: false, reply: "", questions: [], error: `The model declined this request (${ev.refusalCategory ?? "no category"}${ev.refusalExplanation ? `: ${ev.refusalExplanation}` : ""}). Rephrase the question.`, ...meta, model: ev.model ?? cfg.model, durationMs: Date.now() - t0, stopReason: ev.stopReason };
+    const usedModel = ev.model ?? cfg.model;
+    const usage = { ...ev.usage, costUsd: estimateCostUsd(usedModel, ev.usage, cfg.pricing) };
+    console.log(`[cmo] ${usedModel}: ${usage.inputTokens} in (${usage.cacheReadTokens} cached), ${usage.outputTokens} out, ${usage.costUsd === null ? "no price configured" : "≈ $" + usage.costUsd.toFixed(3)}, ${Math.round((Date.now() - t0) / 1000)} s, stop ${ev.stopReason ?? "?"}`);
+    if (ev.error) return { ok: false, reply: "", questions: [], error: `The Anthropic API reported an error mid-answer: ${ev.error}`, ...meta, model: usedModel, usage, durationMs: Date.now() - t0 };
+    if (ev.stopReason === "refusal") return { ok: false, reply: "", questions: [], error: `The model declined this request (${ev.refusalCategory ?? "no category"}${ev.refusalExplanation ? `: ${ev.refusalExplanation}` : ""}). Rephrase the question.`, ...meta, model: usedModel, usage, durationMs: Date.now() - t0, stopReason: ev.stopReason };
     const text = ev.text.trim();
     if (!text) return { ok: false, reply: "", questions: [], error: `The model returned no text (stop reason ${ev.stopReason ?? "unknown"}; content blocks: ${ev.blockTypes.join(", ") || "none"}). When the stop reason is max_tokens the model's thinking used the whole budget: raise cmoMaxTokens in config/assistant.json or lower cmoEffort.`, ...meta, durationMs: Date.now() - t0, stopReason: ev.stopReason };
     const cut = ev.stopReason === "max_tokens";
-    return { ok: true, reply: cut ? `${text}\n\n_(The answer was cut off at ${cfg.maxTokens} tokens; raise cmoMaxTokens in config/assistant.json for longer answers.)_` : text, questions: extractQuestions(text), ...meta, model: ev.model ?? cfg.model, durationMs: Date.now() - t0, stopReason: ev.stopReason };
+    return { ok: true, reply: cut ? `${text}\n\n_(The answer was cut off at ${cfg.maxTokens} tokens; raise cmoMaxTokens in config/assistant.json for longer answers.)_` : text, questions: extractQuestions(text), ...meta, model: usedModel, usage, durationMs: Date.now() - t0, stopReason: ev.stopReason };
   } catch (e) {
     const cause = (e as { cause?: { message?: string; code?: string } }).cause;
     const detail = cause?.code || cause?.message ? ` (${[cause?.code, cause?.message].filter(Boolean).join(": ")})` : "";

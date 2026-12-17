@@ -14,6 +14,7 @@ import { gmailConfigured, sendGmail, type MailMessage } from "@/lib/mailer";
 import { dueWeekStart, weekKeyOf, weekRange, weeklyReportConfig, type ReportTheme } from "./config";
 import { renderTrendCharts, type ChartImage } from "./charts";
 import { buildWeeklyReport, type WeeklyReportData } from "./data";
+import { modelCheck } from "./modelCheck";
 import { generateMidweekNarrative, generateNarrative, type MidweekNarrative, type Narrative } from "./narrative";
 import { LOGO_CID, renderHtml, renderMidweekHtml, renderMidweekText, renderText, repPhotoAssets } from "./render";
 
@@ -59,6 +60,14 @@ export async function renderReport(report: ReportKind, weekStart: Date, now: Dat
     const outcome = withNarrative ? await generateMidweekNarrative(data) : { narrative: null, skipped: "narrative not requested", durationMs: 0 };
     const subject = cfg.midweek.subject.replace("{range}", range);
     return { report, data, narrative: outcome.narrative, narrativeSkipped: outcome.skipped, narrativeMs: outcome.durationMs, subject, theme: useTheme, charts: [], html: renderMidweekHtml(data, outcome.narrative, useTheme), text: renderMidweekText(data, outcome.narrative) };
+  }
+  // Decision #113: the weekly check for a newer Claude model (one read-only GET, cached six days) rides on the Sunday report; a failure never stops the email.
+  try {
+    const mc = await modelCheck(now);
+    data.modelNotice = mc.notice;
+    if (mc.notice) data.notes.unshift(mc.notice);
+  } catch (e) {
+    console.warn(`[weekly-report] model check skipped: ${(e as Error).message}`);
   }
   const outcome = withNarrative ? await generateNarrative(data) : { narrative: null, skipped: "narrative not requested", durationMs: 0 };
   let charts: ChartImage[] = [];

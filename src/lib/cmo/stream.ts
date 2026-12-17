@@ -13,11 +13,14 @@ export interface StreamOutcome {
   error: string | null;
   refusalCategory: string | null;
   refusalExplanation: string | null;
+  /** Token usage from message_start (input) and the last message_delta (output); cache reads and writes are input tokens priced apart, kept here for the estimate. */
+  usage: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
 }
 
 /** Read a Messages API event stream to the end: the text deltas joined, the model, the stop reason, any error event. */
 export async function readMessageStream(res: Response): Promise<StreamOutcome> {
-  const out: StreamOutcome = { text: "", model: null, stopReason: undefined, blockTypes: [], error: null, refusalCategory: null, refusalExplanation: null };
+  const out: StreamOutcome = { text: "", model: null, stopReason: undefined, blockTypes: [], error: null, refusalCategory: null, refusalExplanation: null, usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 } };
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
   if (!res.body) {
     out.error = "empty response body";
     return out;
@@ -39,8 +42,14 @@ export async function readMessageStream(res: Response): Promise<StreamOutcome> {
     }
     const type = j.type as string | undefined;
     if (type === "message_start") {
-      const m = j.message as { model?: string } | undefined;
+      const m = j.message as { model?: string; usage?: { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number } } | undefined;
       if (m?.model) out.model = m.model;
+      if (m?.usage) {
+        out.usage.inputTokens = num(m.usage.input_tokens);
+        out.usage.cacheReadTokens = num(m.usage.cache_read_input_tokens);
+        out.usage.cacheWriteTokens = num(m.usage.cache_creation_input_tokens);
+        out.usage.outputTokens = num(m.usage.output_tokens);
+      }
     } else if (type === "content_block_start") {
       const b = j.content_block as { type?: string } | undefined;
       if (b?.type) out.blockTypes.push(b.type);
@@ -50,6 +59,13 @@ export async function readMessageStream(res: Response): Promise<StreamOutcome> {
     } else if (type === "message_delta") {
       const d = j.delta as { stop_reason?: string; stop_details?: { category?: string | null; explanation?: string | null } | null } | undefined;
       if (d?.stop_reason) out.stopReason = d.stop_reason;
+      const u = j.usage as { output_tokens?: number; input_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number } | undefined;
+      if (u) {
+        if (typeof u.output_tokens === "number") out.usage.outputTokens = u.output_tokens;
+        if (typeof u.input_tokens === "number") out.usage.inputTokens = u.input_tokens;
+        if (typeof u.cache_read_input_tokens === "number") out.usage.cacheReadTokens = u.cache_read_input_tokens;
+        if (typeof u.cache_creation_input_tokens === "number") out.usage.cacheWriteTokens = u.cache_creation_input_tokens;
+      }
       if (d?.stop_details) {
         out.refusalCategory = d.stop_details.category ?? null;
         out.refusalExplanation = d.stop_details.explanation ?? null;

@@ -234,13 +234,13 @@ describe("CMO event-stream reader", () => {
   test("joins the text deltas, keeps the model and the stop reason, and surfaces an error event", async () => {
     const ask = await import(pathToFileURL(path.join(ROOT, "src/lib/cmo/stream.ts")).href);
     const events = [
-      'event: message_start\ndata: {"type":"message_start","message":{"model":"claude-test","content":[]}}\n\n',
+      'event: message_start\ndata: {"type":"message_start","message":{"model":"claude-test","content":[],"usage":{"input_tokens":24000,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"output_tokens":1}}}\n\n',
       'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}\n\n',
       'event: content_block_start\ndata: {"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}\n\n',
       'event: content_block_delta\ndata: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"## Answer\\n\\nSpend "}}\n\n',
       'event: ping\ndata: {"type":"ping"}\n\n',
       'event: content_block_delta\ndata: {"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"$12,603."}}\n\n',
-      'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_details":null},"usage":{"output_tokens":9}}\n\n',
+      'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_details":null},"usage":{"output_tokens":900}}\n\n',
       "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
     ];
     const res = new Response(new ReadableStream({ start(c) { for (const e of events) c.enqueue(new TextEncoder().encode(e)); c.close(); } }));
@@ -250,9 +250,42 @@ describe("CMO event-stream reader", () => {
     assert.equal(out.stopReason, "end_turn");
     assert.deepEqual(out.blockTypes, ["thinking", "text"]);
     assert.equal(out.error, null);
+    assert.deepEqual(out.usage, { inputTokens: 24000, outputTokens: 900, cacheReadTokens: 0, cacheWriteTokens: 0 }, "usage from message_start (input) and the last message_delta (output)");
     const bad = new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode('event: error\ndata: {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}\n\n')); c.close(); } }));
     const e = await ask.readMessageStream(bad);
     assert.equal(e.error, "overloaded_error: Overloaded");
     assert.equal(e.text, "");
+  });
+});
+
+describe("newer-model check (decision #113): model ids compared inside one family", () => {
+  test("parses family and version; a date suffix is not a version; non-Claude ids are null", async () => {
+    const mv = await import(pathToFileURL(path.join(ROOT, "src/lib/modelVersions.ts")).href);
+    assert.deepEqual(mv.parseModelId("claude-fable-5-2"), { family: "fable", version: [5, 2] });
+    assert.deepEqual(mv.parseModelId("claude-fable-5"), { family: "fable", version: [5] });
+    assert.deepEqual(mv.parseModelId("claude-sonnet-5-5-20261001"), { family: "sonnet", version: [5, 5] });
+    assert.deepEqual(mv.parseModelId("claude-opus-4-8"), { family: "opus", version: [4, 8] });
+    assert.equal(mv.parseModelId("gpt-5"), null);
+    assert.equal(mv.compareVersions([5], [5, 0]), 0, "5 equals 5-0");
+    assert.ok(mv.compareVersions([5, 2], [5, 10]) < 0, "5-2 sorts before 5-10 numerically, not as text");
+  });
+  test("recommends only a newer active model in the same family; nothing when the configured one is newest", async () => {
+    const mv = await import(pathToFileURL(path.join(ROOT, "src/lib/modelVersions.ts")).href);
+    const listed = [
+      { id: "claude-fable-5-1", lifecycle: "active" },
+      { id: "claude-fable-5-2", lifecycle: "active" },
+      { id: "claude-fable-5-3", lifecycle: "active" },
+      { id: "claude-fable-6", lifecycle: "deprecated" },
+      { id: "claude-opus-7", lifecycle: "active" },
+      { id: "claude-mythos-5-2", lifecycle: "active" },
+    ];
+    assert.equal(mv.newerInFamily("claude-fable-5-2", listed), "claude-fable-5-3", "the newest active fable, not opus or mythos, not the deprecated 6");
+    assert.equal(mv.newerInFamily("claude-fable-5-1", listed), "claude-fable-5-3", "the newest, not the next");
+    assert.equal(mv.newerInFamily("claude-fable-5-3", listed), null, "configured is the newest");
+    assert.equal(mv.newerInFamily("claude-fable-5-2", [{ id: "claude-fable-5-2" }, { id: "claude-fable-5-2-20261201" }]), null, "a dated alias of the same version is not newer");
+    assert.equal(mv.newerInFamily("claude-fable-5-2", [{ id: "claude-fable-5-3" }]), "claude-fable-5-3", "no lifecycle field means active");
+    assert.equal(mv.newerInFamily("not-a-model", listed), null);
+    assert.equal(mv.newerModelNotice("claude-fable-5-2", "claude-fable-5-3"), "Newer model available: claude-fable-5-3 (configured: claude-fable-5-2).");
+    assert.equal(mv.newerModelNotice("claude-fable-5-2", null), null);
   });
 });

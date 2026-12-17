@@ -249,6 +249,8 @@ export interface WeeklyReportData {
   flags: Flag[];
   notes: string[];
   marketing: MarketingReport;
+  /** Sunday report only (decision #113): "Newer model available: <id> (configured: <id>)." when Anthropic's models list holds a newer model in the CMO model's family; also the first footer note. Null when nothing newer or not checked. */
+  modelNotice?: string | null;
 }
 
 const n = (v: number) => v.toLocaleString("en-US");

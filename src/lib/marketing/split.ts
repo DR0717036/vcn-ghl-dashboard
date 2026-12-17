@@ -153,7 +153,8 @@ export function accountSplit(ads: Iterable<AdOutcome>, extras: Iterable<AdOutcom
   const side = (k: Side, spend: number): SideFigures => ({ spend, leads: all.leads[k], submissions: all.submissions[k], won: all.won[k], lost: all.lost[k], revenue: all.won[k] * value[k] });
   s.army = side("army", sp.army);
   s.veteran = side("veteran", sp.veteran);
-  s.unattributed = { spend: s.noLeadSpend + sp.unattributed, leads: all.leads.unknown, submissions: all.submissions.unknown, won: all.won.unknown, lost: all.lost.unknown, revenue: 0 };
+  // Clamp: with no unknown-type lead the residue of attributable minus the two sides can be a negative zero, which would print as "-0.00".
+  s.unattributed = { spend: Math.max(0, s.noLeadSpend + sp.unattributed), leads: all.leads.unknown, submissions: all.submissions.unknown, won: all.won.unknown, lost: all.lost.unknown, revenue: 0 };
   s.total = { spend: all.spend, leads: sumCounts(all.leads), submissions: sumCounts(all.submissions), won: sumCounts(all.won), lost: sumCounts(all.lost), revenue: s.army.revenue + s.veteran.revenue };
   return s;
 }
