@@ -289,3 +289,94 @@ describe("newer-model check (decision #113): model ids compared inside one famil
     assert.equal(mv.newerModelNotice("claude-fable-5-2", null), null);
   });
 });
+
+// ---- decision #114: prompt caching blocks and saved chats ------------------------------------------------
+
+const rules = await import(pathToFileURL(path.join(ROOT, "src/lib/cmo/chatRules.ts")).href);
+
+describe("CMO prompt caching (decision #114): stable blocks, small tests trimmed, cached prices", () => {
+  test("two builds of the same input are byte-identical and carry no timestamp", () => {
+    const a = ctx.buildCmoContext(input(120));
+    const b = ctx.buildCmoContext(input(120));
+    assert.equal(a.json, b.json);
+    assert.ok(!a.json.includes("generatedAt"), "the live block carries no generated-at time");
+    assert.ok(!a.json.includes("6:00 PM"), "the live block carries no clock time");
+    const sysA = ctx.cmoSystemPrompt("# Context\n\nVCN sells training.", '{"a":1}');
+    const sysB = ctx.cmoSystemPrompt("# Context\n\nVCN sells training.", '{"a":1}');
+    assert.equal(sysA, sysB);
+    const msgsA = ctx.cmoRequestMessages("This Month", a.json, [{ role: "user", content: "hello" }]);
+    const msgsB = ctx.cmoRequestMessages("This Month", b.json, [{ role: "user", content: "a different question" }]);
+    assert.deepEqual(msgsA[0], msgsB[0], "the live-numbers block is the same whatever the question");
+    assert.equal(msgsA[0].content[0].cache_control.type, "ephemeral");
+    assert.equal(ctx.cmoSystemBlocks(sysA)[0].cache_control.type, "ephemeral");
+    assert.equal(msgsA[1].content, ctx.LIVE_NUMBERS_ACK);
+    assert.equal(msgsA[2].content, "hello", "the conversation turns come after the cached blocks, uncached");
+    assert.equal(msgsA.filter((m) => Array.isArray(m.content)).length, 1, "only the live-numbers turn is a block list");
+  });
+  test("same-role runs are merged and a trailing assistant turn gets a Continue.", () => {
+    const m = ctx.cmoRequestMessages("This Month", "{}", [
+      { role: "user", content: "a" },
+      { role: "user", content: "b" },
+      { role: "assistant", content: "c" },
+    ]);
+    assert.equal(m.length, 5);
+    assert.equal(m[2].content, "a\n\nb");
+    assert.equal(m[4].content, "Continue.");
+  });
+  test("ad rows under $20 spend with no lead are not listed; their spend stays in the summarised totals", () => {
+    const inp = input(30);
+    inp.ads = inp.ads.map((a, i) => (i < 5 ? { ...a, spend: 7.5, leads: 0, submissions: 0, won: 0 } : a));
+    inp.activeAds = inp.ads;
+    inp.enrollmentsByAd = [];
+    const built = ctx.buildCmoContext(inp);
+    const obj = JSON.parse(built.json);
+    assert.equal(obj.adsInRange.listed, 25);
+    assert.equal(obj.adsInRange.of, 30);
+    assert.equal(obj.adsInRange.smallTestsSummarised, 5);
+    assert.ok(obj.adsInRange.rows.every((r) => r.spend >= 20 || r.leads > 0));
+    assert.equal(obj.adsInRange.rest.ads, 5);
+    assert.equal(obj.adsInRange.rest.spend, 37.5, "the small tests' spend is summed, not dropped");
+    assert.match(obj.adsInRange.rest.note, /5 of them small tests under \$20/);
+    // a $5 ad WITH a lead is still listed
+    const inp2 = input(10);
+    inp2.ads = inp2.ads.map((a, i) => (i === 0 ? { ...a, spend: 5, leads: 1 } : a));
+    const rows = JSON.parse(ctx.buildCmoContext(inp2).json).adsInRange.rows;
+    assert.ok(rows.some((r) => r.spend === 5 && r.leads === 1));
+    assert.equal(ctx.isListedAd({ spend: 19.99, leads: 0 }), false);
+    assert.equal(ctx.isListedAd({ spend: 20, leads: 0 }), true);
+  });
+  test("the cost estimate prices cache reads and writes at the model's cache prices", async () => {
+    const ask = await import(pathToFileURL(path.join(ROOT, "src/lib/cmo/pricing.ts")).href);
+    const pricing = { "claude-fable-5-2": { input: 8, output: 40, cacheWrite: 10, cacheRead: 0.2 } };
+    const cost = ask.estimateCostUsd("claude-fable-5-2", { inputTokens: 1000, outputTokens: 1000, cacheReadTokens: 50_000, cacheWriteTokens: 0 }, pricing);
+    assert.ok(Math.abs(cost - (1000 * 8 + 1000 * 40 + 50_000 * 0.2) / 1e6) < 1e-9);
+    const noCachePrices = ask.estimateCostUsd("claude-fable-5-2", { inputTokens: 0, outputTokens: 0, cacheReadTokens: 1_000_000, cacheWriteTokens: 1_000_000 }, { "claude-fable-5-2": { input: 8, output: 40 } });
+    assert.ok(Math.abs(noCachePrices - (0.8 + 10)) < 1e-9, "without cache prices: 0.1x reads, 1.25x writes");
+    assert.equal(ask.estimateCostUsd("unknown-model", { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 }, pricing), null);
+  });
+});
+
+describe("Saved CMO chats (decision #114): titles and list groups", () => {
+  test("the title is the first line of the first question, cut at a word with an ellipsis", () => {
+    assert.equal(rules.chatTitle("Which account had the best cost per won this month?"), "Which account had the best cost per won this month?");
+    const long = rules.chatTitle("Which of the three ad accounts had the best cost per won this month and should we hold or scale the spend there next week");
+    assert.ok(long.length <= rules.CHAT_TITLE_MAX, long);
+    assert.ok(long.endsWith("…"));
+    assert.ok(!long.endsWith(" …"), "no space before the ellipsis");
+    assert.equal(rules.chatTitle("  first line\nsecond line  "), "first line second line");
+    assert.equal(rules.chatTitle("   "), "New chat");
+    assert.equal(rules.CHATS_KEPT_PER_USER, 200);
+  });
+  test("groups: the same New York day is Today, this Monday-to-Sunday week is This week, else Older", () => {
+    const now = new Date("2026-12-17T20:00:00-05:00"); // Thursday evening, New York
+    assert.equal(rules.chatGroup("2026-12-17T01:00:00-05:00", now), "Today");
+    assert.equal(rules.chatGroup("2026-12-17T23:30:00-05:00", now), "Today", "later the same day still counts as today");
+    assert.equal(rules.chatGroup("2026-12-14T09:00:00-05:00", now), "This week", "Monday of this week");
+    assert.equal(rules.chatGroup("2026-12-13T23:59:00-05:00", now), "Older", "Sunday before this week's Monday");
+    assert.equal(rules.chatGroup("2026-11-30T12:00:00-05:00", now), "Older");
+    assert.equal(rules.chatGroup("not a date", now), "Older");
+    assert.equal(rules.weekMondayKey(now), "2026-12-14");
+    assert.equal(rules.weekMondayKey(new Date("2026-12-20T23:00:00-05:00")), "2026-12-14", "Sunday belongs to the week that started the Monday before");
+    assert.equal(rules.weekMondayKey(new Date("2026-12-21T00:30:00-05:00")), "2026-12-21");
+  });
+});

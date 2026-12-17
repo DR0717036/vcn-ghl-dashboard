@@ -2256,3 +2256,53 @@ the build brief. Newest at the bottom. Each entry has the date it was decided.
     tests/cmo.test.mjs covers the usage capture and the version comparison
     (same family only, newest of several, deprecated ignored, dated alias
     not newer, configured newest → no notice).
+
+114. **Ask AI: saved chats per admin, and prompt caching for the CMO (owner
+    request 2026-12-17).** Every CMO chat is stored in the dashboard's
+    SQLite (table `cmo_chats`: one row per chat with the admin's email, the
+    title, the range, the model, the turns as JSON with each turn's time,
+    model, questions, saved questions and tokens, and the saved-Q&A actions)
+    and listed on the left of the Ask AI page, newest activity first, under
+    Today / This week / Older (New York days, Monday-to-Sunday weeks, pure
+    rules in src/lib/cmo/chatRules.ts). The title is the first question's
+    first line cut to 60 characters; rename and delete sit on hover; "New
+    chat" starts a fresh one. Opening a chat restores every turn with its
+    header line, PDF button and the CMO's question boxes, with a box already
+    marked saved when its answer went to CMO memory from that chat (the
+    memory route notes the action on the chat it came from). The open chat
+    is remembered in the browser (localStorage) and reopened after
+    navigating away and back; `?chat=<id>` also opens one. Each admin sees
+    only their own chats: every read and write is keyed by the signed-in
+    email, and another admin's chat answers 404. The newest 200 per admin are
+    kept; older ones are pruned when a new chat is created. There is no
+    nightly backup job in this repo, so there is nothing to add chats to;
+    they live in the same database file as the cache. Routes:
+    /api/admin/cmo/chats (GET list, POST create) and /api/admin/cmo/chats/<id>
+    (GET, PATCH rename, DELETE), all through requireCmoAdmin (rep 404,
+    visitor 401); the ask route saves each exchange (chatId in, chatId and
+    chatTitle out).
+    Prompt caching: the request now carries two cache breakpoints
+    (`cache_control: {type: "ephemeral"}`) per Anthropic's prompt-caching
+    docs: the system prompt (voice, rules, business JSON, cmo-context.md) as
+    one text block, and the live-numbers JSON as the first user turn's text
+    block; the conversation turns after them are uncached. The live block is
+    byte-identical between questions in the same sync cycle: `generatedAt`
+    left the JSON (stable key order; the as-of times inside are the sync
+    times, which change only when a sync runs), and the first-turn text is
+    built by one function (cmoRequestMessages). Per-ad lists drop rows under
+    $20 spend with no lead ("small tests"); their figures stay in each table's
+    summarised rest row with a count. Pricing: config/assistant.json
+    pricingPerMillion gains cacheWrite / cacheRead per model (Fable 5.2:
+    $10 / $0.20 against $8 input), src/lib/cmo/pricing.ts prices the three
+    input kinds separately, and the answer header shows "N uncached + N
+    cached in / N out tokens · ≈ $x". Measured locally, two questions in one
+    chat back to back: the first wrote 38,310 tokens to the cache (60
+    uncached in, 1,669 out, ≈ $0.45); the second read all 38,310 from the
+    cache (684 uncached in, 1,008 out, ≈ $0.05). The dry run reports a
+    fingerprint of both blocks so the route test proves two builds are
+    identical. Tests: tests/cmo.test.mjs (identical builds and blocks, no
+    timestamp, merge rules, small-tests trim keeping the spend, cache
+    prices, titles, list groups) and tests/cmo-routes.test.mjs (save and
+    restore round-trip, rename, per-user isolation across two admins, rep
+    404 and visitor 401 on every chat route, prune at 200 under an admin
+    with an empty list, cleanup, identical cache fingerprints).

@@ -101,7 +101,7 @@ describe("Ask AI · CMO mode: the prompt on live data", () => {
       assert.equal(r.json.dryRun, true);
       assert.ok(r.json.context.chars <= r.json.cap, `${range}: context ${r.json.context.chars} chars is over the cap ${r.json.cap}`);
       assert.equal(r.json.context.truncated, false);
-      assert.ok(r.json.context.adsListed <= 150, "at most 50 ads per table are listed in full");
+      assert.ok(r.json.context.adsListed <= 250, "at most 50 ads per table are listed in full (five tables: in range, active, enrollments, cohort, fatigue)");
       assert.ok(r.json.systemChars > 2000, "the system prompt carries the business context");
       assert.equal(r.json.turns, 3, "live numbers, the acknowledgement, then the user's message");
     });
@@ -170,5 +170,126 @@ describe("PDF exports render in both themes", () => {
     isPdf(dark, "NGT PDF (dark)");
     assert.equal(pageFill(def), "1.000 1.000 1.000", "the NGT monthly PDF defaults to white");
     assert.notEqual(pageFill(dark), "1.000 1.000 1.000");
+  });
+});
+
+// ---- decision #114: saved chats and prompt-cache stability --------------------------------------------------
+
+describe("Ask AI · saved chats (decision #114)", () => {
+  const admins = users.admins ?? users.allowedEmails ?? [];
+  let other; // a second admin, for the isolation check
+  let made = []; // [cookie, id] of every chat the tests create, deleted at the end
+  before(async () => {
+    other = admins[1] ? await cookieFor(admins[1]) : null;
+  });
+  const turns = [
+    { role: "user", content: "Which account had the best cost per won this month?", title: "Question" },
+    { role: "assistant", content: "## Answer\n\nCyber Careers at **$450** per won on 4 wons.\n\n## Questions for you\n\n- Q: What is the budget cap?", title: "Question", model: "claude-fable-5-2", questions: ["What is the budget cap?"], usage: { inputTokens: 1200, outputTokens: 900, cacheReadTokens: 48000, cacheWriteTokens: 0, costUsd: 0.055 } },
+  ];
+
+  test("save and restore round-trip: the chat comes back with its turns, model, questions and usage; it is listed newest first with a title from the question", async () => {
+    const c = await call("/api/admin/cmo/chats", { cookie: admin, method: "POST", json: { rangeKey: "this_month", turns } });
+    assert.equal(c.status, 201, c.text.slice(0, 200));
+    const chat = c.json.chat;
+    made.push([admin, chat.id]);
+    assert.equal(chat.title, "Which account had the best cost per won this month?");
+    assert.equal(chat.turns, 2);
+    const g = await call(`/api/admin/cmo/chats/${chat.id}`, { cookie: admin });
+    assert.equal(g.status, 200);
+    assert.deepEqual(g.json.chat.turnList.map((t) => t.role), ["user", "assistant"]);
+    assert.equal(g.json.chat.turnList[1].model, "claude-fable-5-2");
+    assert.deepEqual(g.json.chat.turnList[1].questions, ["What is the budget cap?"]);
+    assert.equal(g.json.chat.turnList[1].usage.cacheReadTokens, 48000);
+    assert.equal(g.json.chat.turnList[1].content, turns[1].content);
+    assert.ok(g.json.chat.turnList[0].at, "every turn carries its time");
+    const l = await call("/api/admin/cmo/chats", { cookie: admin });
+    assert.equal(l.status, 200);
+    assert.equal(l.json.chats[0].id, chat.id, "the newest chat is first");
+    assert.equal(l.json.chats[0].rangeKey, "this_month");
+    // rename
+    const r = await call(`/api/admin/cmo/chats/${chat.id}`, { cookie: admin, method: "PATCH", json: { title: "Best CPW account" } });
+    assert.equal(r.status, 200);
+    assert.equal(r.json.chat.title, "Best CPW account");
+    const bad = await call(`/api/admin/cmo/chats/${chat.id}`, { cookie: admin, method: "PATCH", json: { title: "   " } });
+    assert.equal(bad.status, 400);
+  });
+
+  test("per-user isolation: another admin cannot list, read, rename or delete it", async () => {
+    if (!other) return assert.ok(true, "only one admin in config/users.json");
+    const c = await call("/api/admin/cmo/chats", { cookie: admin, method: "POST", json: { turns } });
+    assert.equal(c.status, 201);
+    made.push([admin, c.json.chat.id]);
+    const l = await call("/api/admin/cmo/chats", { cookie: other });
+    assert.equal(l.status, 200);
+    assert.ok(!l.json.chats.some((x) => x.id === c.json.chat.id), "the other admin's list does not carry it");
+    assert.equal((await call(`/api/admin/cmo/chats/${c.json.chat.id}`, { cookie: other })).status, 404);
+    assert.equal((await call(`/api/admin/cmo/chats/${c.json.chat.id}`, { cookie: other, method: "PATCH", json: { title: "mine now" } })).status, 404);
+    assert.equal((await call(`/api/admin/cmo/chats/${c.json.chat.id}`, { cookie: other, method: "DELETE" })).status, 404);
+    const still = await call(`/api/admin/cmo/chats/${c.json.chat.id}`, { cookie: admin });
+    assert.equal(still.status, 200);
+    assert.equal(still.json.chat.title, "Which account had the best cost per won this month?", "untouched");
+  });
+
+  test("a rep gets 404 on every chat route; a visitor 401", { skip: !rep && "no rep can sign in today" }, async () => {
+    for (const [p, method] of [["/api/admin/cmo/chats", "GET"], ["/api/admin/cmo/chats", "POST"], ["/api/admin/cmo/chats/abc", "GET"], ["/api/admin/cmo/chats/abc", "PATCH"], ["/api/admin/cmo/chats/abc", "DELETE"]]) {
+      const r = await call(p, { cookie: repCookie, method, json: method === "GET" || method === "DELETE" ? undefined : { title: "x" } });
+      assert.equal(r.status, 404, `${method} ${p} for a rep answered ${r.status}`);
+      const v = await call(p, { method, json: method === "GET" || method === "DELETE" ? undefined : { title: "x" } });
+      assert.equal(v.status, 401, `${method} ${p} for a visitor answered ${v.status}`);
+    }
+  });
+
+  test("prune at 200: the 201st chat pushes the oldest out (run as an admin with an empty list)", { timeout: 180_000 }, async () => {
+    // Find an admin with no chats so nobody's real history is pruned by the test.
+    let cookie = null;
+    for (const email of admins) {
+      const ck = await cookieFor(email);
+      const l = await call("/api/admin/cmo/chats", { cookie: ck });
+      if (l.status === 200 && l.json.chats.length === 0) {
+        cookie = ck;
+        break;
+      }
+    }
+    if (!cookie) return assert.ok(true, "every admin already has chats; prune not exercised here");
+    const ids = [];
+    for (let i = 0; i < 201; i += 1) {
+      const c = await call("/api/admin/cmo/chats", { cookie, method: "POST", json: { title: `prune test ${i}`, turns: [] } });
+      assert.equal(c.status, 201, `chat ${i}: ${c.text.slice(0, 120)}`);
+      ids.push(c.json.chat.id);
+    }
+    const l = await call("/api/admin/cmo/chats", { cookie });
+    assert.equal(l.json.chats.length, 200, "only the newest 200 remain");
+    assert.ok(!l.json.chats.some((c) => c.id === ids[0]), "the first (oldest) chat was pruned");
+    assert.ok(l.json.chats.some((c) => c.id === ids[200]), "the newest chat remains");
+    assert.equal((await call(`/api/admin/cmo/chats/${ids[0]}`, { cookie })).status, 404);
+    for (const id of ids.slice(1)) made.push([cookie, id]);
+  });
+
+  test("the Ask AI page carries the chats list; cleanup deletes every chat the tests made", async () => {
+    const page = await call("/ask-ai", { cookie: admin });
+    assert.equal(page.status, 200);
+    assert.ok(page.text.includes("data-cmo-chat"), "the chat component is on the page");
+    for (const [cookie, id] of made) {
+      const d = await call(`/api/admin/cmo/chats/${id}`, { cookie, method: "DELETE" });
+      assert.ok(d.status === 200 || d.status === 404, `delete ${id}: ${d.status}`);
+    }
+    made = [];
+  });
+});
+
+describe("Ask AI · prompt cache blocks (decision #114)", () => {
+  test("two dry runs in the same sync cycle build byte-identical system and live-numbers blocks, both marked cacheable; later turns are not", async () => {
+    const q = (content) => call("/api/admin/cmo/ask", { cookie: admin, method: "POST", json: { dryRun: true, range: "this_month", messages: [{ role: "user", content }] } });
+    const a = await q("How is the Cyber Careers account doing?");
+    const b = await q("Should we cut the fatigued ads?");
+    assert.equal(a.status, 200, a.text.slice(0, 200));
+    assert.equal(b.status, 200, b.text.slice(0, 200));
+    assert.ok(a.json.cache, "the dry run reports the cache fingerprint");
+    assert.equal(a.json.cache.system, b.json.cache.system, "the system block is identical");
+    assert.equal(a.json.cache.liveNumbers, b.json.cache.liveNumbers, "the live-numbers block is identical whatever the question");
+    assert.ok(a.json.cache.liveChars > 2000);
+    assert.equal(a.json.cache.systemCached, true);
+    assert.equal(a.json.cache.liveCached, true);
+    assert.equal(a.json.cache.laterTurnsCached, 0);
   });
 });

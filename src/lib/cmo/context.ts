@@ -194,18 +194,29 @@ function roundAd<T extends CmoAdRow>(a: T): T {
   return out;
 }
 
-/** The rows beyond the limit, folded into one summary line so no spend or outcome is lost. */
-function summarise(rows: CmoAdRow[], listed: number, what: string): Record<string, unknown> | null {
-  const rest = rows.slice(listed);
+/** Small tests (decision #114): an ad row with under this much spend and no lead is not listed individually; its figures stay in the summarised totals. */
+export const SMALL_TEST_SPEND = 20;
+export const isListedAd = (a: CmoAdRow): boolean => a.spend >= SMALL_TEST_SPEND || a.leads > 0;
+
+/** Split a list into the rows listed individually (up to the limit) and the rest, small tests included, folded into one summary line so no spend or outcome is lost. */
+function listAndRest<T extends CmoAdRow>(rows: T[], limit: number, what: string): { rows: T[]; of: number; rest: Record<string, unknown> | null; smallTests: number } {
+  const kept = rows.filter(isListedAd);
+  const small = rows.filter((a) => !isListedAd(a));
+  const listed = kept.slice(0, limit).map(roundAd);
+  return { rows: listed, of: rows.length, rest: summarise([...kept.slice(limit), ...small], what, small.length), smallTests: small.length };
+}
+
+/** The rows not listed individually, folded into one summary line so no spend or outcome is lost. */
+function summarise(rest: CmoAdRow[], what: string, smallTests = 0): Record<string, unknown> | null {
   if (rest.length === 0) return null;
   const sum = rest.reduce((s, a) => ({ spend: s.spend + a.spend, leads: s.leads + a.leads, army: s.army + a.army, veteran: s.veteran + a.veteran, unknown: s.unknown + a.unknown, submissions: s.submissions + a.submissions, won: s.won + a.won }), { spend: 0, leads: 0, army: 0, veteran: 0, unknown: 0, submissions: 0, won: 0 });
-  return { note: `${rest.length} more ${what} not listed individually (ask for a narrower range to see them); their totals:`, ads: rest.length, spend: r2(sum.spend), leads: sum.leads, army: sum.army, veteran: sum.veteran, unknown: sum.unknown, submissions: sum.submissions, won: sum.won, cps: r2(sum.submissions > 0 && sum.spend > 0 ? sum.spend / sum.submissions : null) };
+  return { note: `${rest.length} more ${what} not listed individually${smallTests ? ` (${smallTests} of them small tests under $${SMALL_TEST_SPEND} spend with no lead)` : ""}; their totals:`, ads: rest.length, spend: r2(sum.spend), leads: sum.leads, army: sum.army, veteran: sum.veteran, unknown: sum.unknown, submissions: sum.submissions, won: sum.won, cps: r2(sum.submissions > 0 && sum.spend > 0 ? sum.spend / sum.submissions : null) };
 }
 
 /** One compact JSON string of the live numbers, within the cap. */
 export function buildCmoContext(input: CmoLiveInput, cap: number = CMO_CONTEXT_CAP): BuiltContext {
+  // No timestamp inside: the block must be byte-identical between questions in the same sync cycle so the prompt cache hits (decision #114). generatedAt stays on the input for the UI only.
   const base = {
-    generatedAt: input.generatedAt,
     range: input.range,
     dataAsOf: { meta: input.metaAsOf ?? "no Meta sync yet", ghl: input.ghlAsOf ?? "no GHL sync yet" },
     dollarsPerWon: input.value,
@@ -229,26 +240,65 @@ export function buildCmoContext(input: CmoLiveInput, cap: number = CMO_CONTEXT_C
   const total = input.ads.length + input.activeAds.length + input.enrollmentsByAd.length + cohortRows.length + fatigueRows.length;
   let last: BuiltContext | null = null;
   for (const limit of AD_LIMIT_STEPS) {
-    const ads = input.ads.slice(0, limit).map(roundAd);
-    const active = input.activeAds.slice(0, limit).map(roundAd);
-    const enr = input.enrollmentsByAd.slice(0, limit).map(roundAd);
-    const coh = cohortRows.slice(0, limit).map(roundAd);
-    const fat = fatigueRows.slice(0, limit).map(roundAd);
+    const ads = listAndRest(input.ads, limit, "ads");
+    const active = listAndRest(input.activeAds, limit, "active ads");
+    const enr = listAndRest(input.enrollmentsByAd, limit, "ads with a won");
+    const coh = listAndRest(cohortRows, limit, "cohort ads");
+    const fat = listAndRest(fatigueRows, limit, "ads in the fatigue window");
+    const pack = (x: ReturnType<typeof listAndRest>) => ({ listed: x.rows.length, of: x.of, smallTestsSummarised: x.smallTests, rows: x.rows, rest: x.rest });
     const obj = {
       ...base,
-      adsInRange: { listed: ads.length, of: input.ads.length, rows: ads, rest: summarise(input.ads, limit, "ads") },
-      activeAds: { listed: active.length, of: input.activeAds.length, rows: active, rest: summarise(input.activeAds, limit, "active ads") },
-      enrollmentsByAd: { listed: enr.length, of: input.enrollmentsByAd.length, rows: enr, rest: summarise(input.enrollmentsByAd, limit, "ads with a won") },
-      cohort: input.cohort ? { ...input.cohort, listed: coh.length, of: cohortRows.length, rows: coh, rest: summarise(cohortRows, limit, "cohort ads") } : null,
-      fatigue: input.fatigue ? { ...input.fatigue, listed: fat.length, of: fatigueRows.length, rows: fat, rest: summarise(fatigueRows, limit, "ads in the fatigue window") } : null,
+      adsInRange: pack(ads),
+      activeAds: pack(active),
+      enrollmentsByAd: pack(enr),
+      cohort: input.cohort ? { ...input.cohort, ...pack(coh) } : null,
+      fatigue: input.fatigue ? { ...input.fatigue, ...pack(fat) } : null,
     };
     const json = JSON.stringify(obj);
-    const listed = ads.length + active.length + enr.length + coh.length + fat.length;
+    const listed = ads.rows.length + active.rows.length + enr.rows.length + coh.rows.length + fat.rows.length;
     last = { json, chars: json.length, adLimit: limit, adsListed: listed, adsSummarised: total - listed, truncated: false };
     if (json.length <= cap) return last;
   }
   // Even with no ad rows the context is over the cap (an enormous roster or month list): cut it so the call still goes out, and say so.
   return { ...last!, json: last!.json.slice(0, cap - 40) + '"...TRUNCATED_AT_CAP"}', chars: cap, truncated: true };
+}
+
+// ---- the request's cached shape (decision #114) -------------------------------------------------
+// Two prompt-cache breakpoints: the system prompt (voice, rules, business
+// background) and the live-numbers block, both stable between questions in
+// the same sync cycle; only the conversation turns after them are uncached.
+
+export type ApiText = { type: "text"; text: string; cache_control?: { type: "ephemeral" } };
+export interface ApiMessage {
+  role: "user" | "assistant";
+  content: string | ApiText[];
+}
+export const CACHE_CONTROL = { type: "ephemeral" } as const;
+
+/** The system prompt as one cacheable text block. */
+export function cmoSystemBlocks(system: string): ApiText[] {
+  return [{ type: "text", text: system, cache_control: CACHE_CONTROL }];
+}
+
+/** The text of the first user turn that carries the live numbers (byte-identical for the same JSON and range label). */
+export function liveNumbersText(rangeLabel: string, contextJson: string): string {
+  return `Live numbers for ${rangeLabel} (JSON):\n${contextJson}\n\nRead these; then answer my messages that follow.`;
+}
+export const LIVE_NUMBERS_ACK = "Read. I have the live numbers for the range; ask away.";
+
+/**
+ * The messages for one call: the live numbers as a cached first user block, the fixed acknowledgement, then the chat so far (uncached).
+ * Same-role runs are merged (the API wants alternating roles starting with user) and a trailing assistant turn gets a "Continue." after it.
+ */
+export function cmoRequestMessages(rangeLabel: string, contextJson: string, history: { role: "user" | "assistant"; content: string }[]): ApiMessage[] {
+  const out: ApiMessage[] = [{ role: "user", content: [{ type: "text", text: liveNumbersText(rangeLabel, contextJson), cache_control: CACHE_CONTROL }] }, { role: "assistant", content: LIVE_NUMBERS_ACK }];
+  for (const m of history) {
+    const last = out[out.length - 1];
+    if (last.role === m.role && typeof last.content === "string") last.content += `\n\n${m.content}`;
+    else out.push({ role: m.role, content: m.content });
+  }
+  if (out[out.length - 1].role !== "user") out.push({ role: "user", content: "Continue." });
+  return out;
 }
 
 // ---- the system prompt -----------------------------------------------------------------------------

@@ -12,7 +12,8 @@ import fs from "node:fs";
 import path from "node:path";
 import type { DateRange } from "@/lib/dates";
 import { assistantConfig } from "@/lib/weeklyReport/narrative";
-import { buildCmoContext, cmoSystemPrompt, extractQuestions, trimHistory, type BuiltContext } from "./context";
+import { estimateCostUsd, type ModelPrice } from "./pricing";
+import { buildCmoContext, cmoRequestMessages, cmoSystemBlocks, cmoSystemPrompt, extractQuestions, trimHistory, type ApiMessage, type BuiltContext } from "./context";
 import { cmoLiveInput } from "./data";
 import { readMessageStream } from "./stream";
 import { readBusinessJson, readCmoContext } from "./memory";
@@ -43,7 +44,7 @@ interface CmoSettings {
   /** How hard the model thinks before writing (low | medium | high | xhigh | max); thinking is always on for this model family and counts against maxTokens. */
   effort: CmoEffort;
   /** Dollars per million input / output tokens per model id, for the cost estimate only. */
-  pricing: Record<string, { input: number; output: number }>;
+  pricing: Record<string, ModelPrice>;
 }
 export type CmoEffort = "low" | "medium" | "high" | "xhigh" | "max";
 const EFFORTS: readonly CmoEffort[] = ["low", "medium", "high", "xhigh", "max"];
@@ -59,47 +60,35 @@ export function cmoSettings(): CmoSettings {
   }
   const int = (v: unknown, lo: number, hi: number, d: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.round(v))) : d);
   const effort: CmoEffort = EFFORTS.includes(raw.cmoEffort as CmoEffort) ? (raw.cmoEffort as CmoEffort) : "medium";
-  const pricing: Record<string, { input: number; output: number }> = {};
+  const pricing: Record<string, ModelPrice> = {};
   const pr = raw.pricingPerMillion;
   if (pr && typeof pr === "object") {
     for (const [id, v] of Object.entries(pr as Record<string, unknown>)) {
-      const o = v as { input?: unknown; output?: unknown };
-      if (typeof o?.input === "number" && typeof o?.output === "number" && o.input >= 0 && o.output >= 0) pricing[id] = { input: o.input, output: o.output };
+      const o = v as { input?: unknown; output?: unknown; cacheWrite?: unknown; cacheRead?: unknown };
+      if (typeof o?.input === "number" && typeof o?.output === "number" && o.input >= 0 && o.output >= 0) {
+        pricing[id] = { input: o.input, output: o.output };
+        if (typeof o.cacheWrite === "number" && o.cacheWrite >= 0) pricing[id].cacheWrite = o.cacheWrite;
+        if (typeof o.cacheRead === "number" && o.cacheRead >= 0) pricing[id].cacheRead = o.cacheRead;
+      }
     }
   }
   return { model: typeof raw.cmoModel === "string" && raw.cmoModel.trim() ? raw.cmoModel.trim() : base.model, maxTokens: int(raw.cmoMaxTokens, 2000, 64000, 16000), timeoutSeconds: int(raw.cmoTimeoutSeconds, 10, 600, 240), effort , pricing };
-}
-
-/** The estimated dollars for one answer from the tokens the API reported; null when the model has no entry in pricingPerMillion. Cache reads are priced at a tenth of input (Anthropic's rule), cache writes at 1.25x. */
-export function estimateCostUsd(model: string, usage: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number }, pricing: Record<string, { input: number; output: number }>): number | null {
-  const p = pricing[model] ?? pricing[model.replace(/-\d{8}$/, "")];
-  if (!p) return null;
-  return (usage.inputTokens * p.input + usage.cacheReadTokens * p.input * 0.1 + usage.cacheWriteTokens * p.input * 1.25 + usage.outputTokens * p.output) / 1_000_000;
 }
 
 /** Chat history kept per request (characters), oldest turns dropped first. */
 export const HISTORY_CHAR_BUDGET = 60_000;
 
 /** Everything about to be sent, without sending it (the dry run the tests use, and the "what the CMO sees" note on the page). */
-export function prepareCmo(range: DateRange, turns: ChatTurn[], now: Date = new Date()): { system: string; context: BuiltContext; messages: ChatTurn[] } {
+export function prepareCmo(range: DateRange, turns: ChatTurn[], now: Date = new Date()): { system: string; context: BuiltContext; messages: ApiMessage[] } {
   const system = cmoSystemPrompt(readCmoContext(), readBusinessJson());
   const context = buildCmoContext(cmoLiveInput(range, now));
   const history = trimHistory(
     turns.filter((t) => (t.role === "user" || t.role === "assistant") && typeof t.content === "string" && t.content.trim()).map((t) => ({ role: t.role, content: t.content.trim().slice(0, 20_000) })),
     HISTORY_CHAR_BUDGET,
   );
-  // The live numbers ride on the first user turn so the chat can continue without resending them in every turn's text.
-  const first = `Live numbers for ${range.label} (JSON):\n${context.json}\n\nRead these; then answer my messages that follow.`;
-  const messages: ChatTurn[] = [{ role: "user", content: first }, { role: "assistant", content: "Read. I have the live numbers for the range; ask away." }, ...history];
-  // The API wants alternating roles starting with user; merge any run of same-role turns.
-  const merged: ChatTurn[] = [];
-  for (const m of messages) {
-    const last = merged[merged.length - 1];
-    if (last && last.role === m.role) last.content += `\n\n${m.content}`;
-    else merged.push({ ...m });
-  }
-  if (merged[merged.length - 1].role !== "user") merged.push({ role: "user", content: "Continue." });
-  return { system, context, messages: merged };
+  // The live numbers ride on the first user turn as a cached block (decision #114), so the chat can continue without resending them in every turn's text and the API serves them from its prompt cache.
+  const messages = cmoRequestMessages(range.label, context.json, history);
+  return { system, context, messages };
 }
 
 /** Ask the CMO. `turns` is the chat so far, ending with the user's new message. */
@@ -116,7 +105,8 @@ export async function askCmo(range: DateRange, turns: ChatTurn[], fetchImpl: typ
       method: "POST",
       headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01", accept: "text/event-stream" },
       // Thinking stays on (adaptive, the model's default; it cannot be switched off on this model family) and its tokens count against max_tokens, so the cap is generous and the effort explicit.
-      body: JSON.stringify({ model: cfg.model, max_tokens: cfg.maxTokens, output_config: { effort: cfg.effort }, system, messages, stream: true }),
+      // system and the first user block carry cache_control (two breakpoints); the conversation after them is uncached.
+      body: JSON.stringify({ model: cfg.model, max_tokens: cfg.maxTokens, output_config: { effort: cfg.effort }, system: cmoSystemBlocks(system), messages, stream: true }),
       signal: AbortSignal.timeout(cfg.timeoutSeconds * 1000),
     });
     if (!res.ok) {
@@ -126,7 +116,7 @@ export async function askCmo(range: DateRange, turns: ChatTurn[], fetchImpl: typ
     const ev = await readMessageStream(res);
     const usedModel = ev.model ?? cfg.model;
     const usage = { ...ev.usage, costUsd: estimateCostUsd(usedModel, ev.usage, cfg.pricing) };
-    console.log(`[cmo] ${usedModel}: ${usage.inputTokens} in (${usage.cacheReadTokens} cached), ${usage.outputTokens} out, ${usage.costUsd === null ? "no price configured" : "≈ $" + usage.costUsd.toFixed(3)}, ${Math.round((Date.now() - t0) / 1000)} s, stop ${ev.stopReason ?? "?"}`);
+    console.log(`[cmo] ${usedModel}: ${usage.inputTokens} uncached in + ${usage.cacheReadTokens} cache read + ${usage.cacheWriteTokens} cache written, ${usage.outputTokens} out, ${usage.costUsd === null ? "no price configured" : "≈ $" + usage.costUsd.toFixed(3)}, ${Math.round((Date.now() - t0) / 1000)} s, stop ${ev.stopReason ?? "?"}`);
     if (ev.error) return { ok: false, reply: "", questions: [], error: `The Anthropic API reported an error mid-answer: ${ev.error}`, ...meta, model: usedModel, usage, durationMs: Date.now() - t0 };
     if (ev.stopReason === "refusal") return { ok: false, reply: "", questions: [], error: `The model declined this request (${ev.refusalCategory ?? "no category"}${ev.refusalExplanation ? `: ${ev.refusalExplanation}` : ""}). Rephrase the question.`, ...meta, model: usedModel, usage, durationMs: Date.now() - t0, stopReason: ev.stopReason };
     const text = ev.text.trim();
@@ -140,3 +130,5 @@ export async function askCmo(range: DateRange, turns: ChatTurn[], fetchImpl: typ
     return { ok: false, reply: "", questions: [], error: timedOut ? `The model did not answer within ${cfg.timeoutSeconds} seconds (cmoTimeoutSeconds in config/assistant.json). Try again or lower cmoEffort.` : `The Anthropic API call failed: ${(e as Error).message}${detail}. Try again; if it repeats, the server could not reach api.anthropic.com.`, ...meta, durationMs: Date.now() - t0 };
   }
 }
+
+export { estimateCostUsd, type ModelPrice };

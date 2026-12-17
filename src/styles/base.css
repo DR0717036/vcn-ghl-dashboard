@@ -7444,3 +7444,113 @@ tr.mkt-fatigued td {
 .mkt-unknown-wons td {
   vertical-align: top;
 }
+
+/* Ask AI · saved chats list (decision #114) */
+.cmo-layout {
+  display: grid;
+  grid-template-columns: 250px minmax(0, 1fr);
+  gap: var(--s-4);
+  align-items: start;
+}
+@media (max-width: 900px) {
+  .cmo-layout {
+    grid-template-columns: 1fr;
+  }
+}
+.cmo-chats {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: var(--s-2);
+  background: rgba(255, 255, 255, 0.03);
+  position: sticky;
+  top: 72px;
+  max-height: calc(100vh - 100px);
+  overflow: auto;
+}
+.cmo-chats-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2);
+  margin-bottom: var(--s-2);
+}
+.cmo-chats-group {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  opacity: 0.6;
+  margin: var(--s-3) var(--s-1) var(--s-1);
+}
+.cmo-chat-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 8px;
+  padding: 2px 4px;
+}
+.cmo-chat-item:hover,
+.cmo-chat-item:focus-within {
+  background: rgba(255, 255, 255, 0.06);
+}
+.cmo-chat-item.active {
+  background: rgba(255, 255, 255, 0.1);
+}
+.cmo-chat-open {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  padding: 6px 4px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cmo-chat-open small {
+  display: block;
+  opacity: 0.6;
+  font-size: 11px;
+}
+.cmo-chat-tools {
+  display: flex;
+  gap: 2px;
+  visibility: hidden;
+}
+.cmo-chat-item:hover .cmo-chat-tools,
+.cmo-chat-item:focus-within .cmo-chat-tools,
+.cmo-chat-item.active .cmo-chat-tools {
+  visibility: visible;
+}
+.cmo-chat-tool {
+  background: none;
+  border: 0;
+  color: inherit;
+  opacity: 0.7;
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: 6px;
+  font-size: 13px;
+}
+.cmo-chat-tool:hover {
+  opacity: 1;
+  background: rgba(255, 255, 255, 0.1);
+}
+.cmo-chat-rename {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-size: 13px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: rgba(0, 0, 0, 0.2);
+  color: inherit;
+}
+.cmo-chats-empty {
+  font-size: 12px;
+  opacity: 0.7;
+  padding: var(--s-2);
+}

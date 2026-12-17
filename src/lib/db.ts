@@ -556,6 +556,25 @@ export function getDb(): DatabaseSync {
     CREATE INDEX IF NOT EXISTS meta_insights_day ON meta_insights(level, day);
     CREATE INDEX IF NOT EXISTS meta_insights_campaign ON meta_insights(level, campaign_id, day);
   `);
+  // Saved CMO chats on the Ask AI page (owner request 2026-12-17; docs/DECISIONS.md #114): one row per chat, scoped to the admin who had it (user_email),
+  // the turns and the saved-Q&A actions as JSON. The newest 200 per user are kept. The dashboard's own table; never GHL or Meta.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS cmo_chats (
+      id           TEXT PRIMARY KEY,
+      user_email   TEXT NOT NULL,
+      mode         TEXT NOT NULL DEFAULT 'cmo',
+      title        TEXT NOT NULL,
+      range_key    TEXT,
+      range_from   TEXT,
+      range_to     TEXT,
+      model        TEXT,
+      created_at   TEXT NOT NULL,
+      updated_at   TEXT NOT NULL,
+      turns_json   TEXT NOT NULL,
+      actions_json TEXT NOT NULL DEFAULT '[]'
+    );
+    CREATE INDEX IF NOT EXISTS cmo_chats_user ON cmo_chats(user_email, updated_at);
+  `);
   // Marketing targets set by an admin under Settings > Marketing targets (owner request 2026-12-17; docs/DECISIONS.md #110):
   // key = cps | cpw_veteran | cpw_army, value in dollars (NULL = cleared). The dashboard's own table; never GHL or Meta.
   db.exec(`

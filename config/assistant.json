@@ -1,5 +1,5 @@
 {
-  "_comment": "Settings for the Anthropic Messages API calls the dashboard makes (owner request 2026-10-22). The weekly report's narrative uses model/maxTokens/timeoutSeconds: the trend commentary, the projections wording, and the three tips. The CMO mode of the Ask AI page (decision 109) uses cmoModel (claude-fable-5-2 since 2026-12-17; the weekly narrative keeps model), with cmoMaxTokens per answer (the model thinks before it writes and both count, so keep this generous), cmoEffort (low, medium or high: how hard it thinks) and cmoTimeoutSeconds per call; its answers are free-form advice from the Marketing page's numbers, recommend-only. The model is handed the computed numbers and may not compute or invent any; every number in its text must appear in the data it was given, or the email falls back to numbers only. The key is ANTHROPIC_API_KEY in .env (never in this file). maxTokens caps one reply; timeoutSeconds aborts a slow call so the email still goes out. cmoEffort may also be xhigh or max on the Fable family. pricingPerMillion: dollars per million input and output tokens per model id, used only to estimate what one CMO answer cost (shown in the answer header and the server log; from Anthropic's published prices, update when they change). The Sunday report checks Anthropic's models list once a week and prints a one-line notice when a newer model in the same family as cmoModel exists; nothing switches automatically.",
+  "_comment": "Settings for the Anthropic Messages API calls the dashboard makes (owner request 2026-10-22). The weekly report's narrative uses model/maxTokens/timeoutSeconds: the trend commentary, the projections wording, and the three tips. The CMO mode of the Ask AI page (decision 109) uses cmoModel (claude-fable-5-2 since 2026-12-17; the weekly narrative keeps model), with cmoMaxTokens per answer (the model thinks before it writes and both count, so keep this generous), cmoEffort (low, medium or high: how hard it thinks) and cmoTimeoutSeconds per call; its answers are free-form advice from the Marketing page's numbers, recommend-only. The model is handed the computed numbers and may not compute or invent any; every number in its text must appear in the data it was given, or the email falls back to numbers only. The key is ANTHROPIC_API_KEY in .env (never in this file). maxTokens caps one reply; timeoutSeconds aborts a slow call so the email still goes out. cmoEffort may also be xhigh or max on the Fable family. pricingPerMillion: dollars per million tokens per model id (input, output, cacheWrite = writing a prompt-cache block, cacheRead = reading one; the CMO caches its system prompt and the live numbers, decision #114), used only to estimate what one CMO answer cost (shown in the answer header and the server log; from Anthropic's published prices, update when they change). The Sunday report checks Anthropic's models list once a week and prints a one-line notice when a newer model in the same family as cmoModel exists; nothing switches automatically.",
   "model": "claude-sonnet-5-5",
   "cmoModel": "claude-fable-5-2",
   "maxTokens": 2000,
@@ -10,11 +10,15 @@
   "pricingPerMillion": {
     "claude-fable-5-2": {
       "input": 8,
-      "output": 40
+      "output": 40,
+      "cacheWrite": 10,
+      "cacheRead": 0.2
     },
     "claude-sonnet-5-5": {
       "input": 2,
-      "output": 10
+      "output": 10,
+      "cacheWrite": 2.5,
+      "cacheRead": 0.1
     }
   }
 }

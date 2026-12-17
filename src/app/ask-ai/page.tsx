@@ -86,6 +86,7 @@ export default async function AskAiPage({ searchParams }: { searchParams: Promis
             keySet={keySet}
             cap={CMO_CONTEXT_CAP}
             savedQa={entries}
+            initialChatId={first(sp.chat) ?? null}
           />
         </div>
       </section>
