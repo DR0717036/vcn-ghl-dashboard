@@ -1,4 +1,5 @@
-// GET /api/admin/marketing/pdf?range=<key>[&from=YYYY-MM-DD&to=YYYY-MM-DD][&inline=1]
+// GET /api/admin/marketing/pdf?range=<key>[&from=YYYY-MM-DD&to=YYYY-MM-DD][&theme=dark|light][&inline=1]
+// (theme: dark = the dashboard's screen theme, the default here; light = white, for printing)
 // (inline=1 opens the PDF in the browser tab instead of downloading it)
 // The Marketing report as a PDF for one date range (owner request
 // 2026-12-16; docs/DECISIONS.md #108): the account cards, the active ads,
@@ -12,6 +13,7 @@ import { getState } from "@/lib/db";
 import { isDenied, requireAdminApi } from "@/lib/guard";
 import { activeAds, enrollmentsByAd, ngtData, splitCards } from "@/lib/marketing/outcomes";
 import { renderMarketingPdf } from "@/lib/marketing/pdf";
+import { pdfTheme } from "@/lib/pdf/doc";
 
 export const dynamic = "force-dynamic";
 
@@ -35,6 +37,7 @@ export async function GET(req: Request): Promise<NextResponse> {
     active: activeAds(range, now),
     enrollments: enrollmentsByAd(range),
     ngt: ngtData(now),
+    theme: pdfTheme(sp.get("theme"), "dark"),
   });
   const name = `marketing-${key}${key === "custom" ? `-${sp.get("from") ?? ""}-${sp.get("to") ?? ""}` : ""}.pdf`.replace(/[^a-z0-9._-]/gi, "");
   return new NextResponse(new Uint8Array(pdf), { headers: { "Content-Type": "application/pdf", "Content-Disposition": `${inline ? "inline" : "attachment"}; filename="${name}"`, "Cache-Control": "private, no-store" } });

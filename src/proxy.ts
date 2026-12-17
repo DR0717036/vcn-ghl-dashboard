@@ -28,6 +28,8 @@ export default auth((req) => {
   if (email && role === "admin") return NextResponse.next();
   if (email && role === "rep") {
     if (pathname.startsWith("/api/me/")) return NextResponse.next();
+    // The CMO routes belong to the Ask AI page, which does not exist for a rep: 404, like the page (docs/DECISIONS.md #109).
+    if (pathname.startsWith("/api/admin/cmo/")) return NextResponse.json({ ok: false, error: "Not found." }, { status: 404 });
     if (pathname.startsWith("/api/")) return NextResponse.json({ ok: false, error: "This route is for admins only." }, { status: 403 });
     if (pathname === "/") return NextResponse.redirect(new URL("/me", req.nextUrl.origin));
     const page = pageForPath(pathname);

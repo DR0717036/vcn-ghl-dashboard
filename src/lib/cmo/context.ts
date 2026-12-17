@@ -1,0 +1,280 @@
+// The CMO mode's prompt pieces (owner request 2026-12-16; docs/DECISIONS.md
+// #109), pure: no imports, no database, so tests/cmo.test.mjs loads this file
+// directly. The live numbers come in as CmoLiveInput (built by
+// src/lib/cmo/data.ts from the same functions the Marketing page uses) and go
+// out as one compact JSON string capped at CMO_CONTEXT_CAP characters: the
+// ad tables keep their top rows and summarise the rest, shrinking in steps
+// until the whole context fits. Also here: the system prompt, the four
+// built-in prompts, the "questions for the admin" parser and the text a
+// saved answer appends to config/cmo-context.md.
+
+/** Cap on the live-numbers JSON (characters). ~30k tokens, well under the model's window with the system prompt and the chat on top. */
+export const CMO_CONTEXT_CAP = 120_000;
+
+/** How many ads the tables keep in full before the rest is summarised, tried in order until the context fits the cap. */
+export const AD_LIMIT_STEPS = [50, 25, 10, 0] as const;
+
+export interface SideNums {
+  spend: number;
+  leads: number;
+  submissions: number;
+  won: number;
+  lost: number;
+  revenue: number;
+  cpl: number | null;
+  cps: number | null;
+  cpw: number | null;
+  roas: number | null;
+}
+
+export interface CmoCard {
+  account: string;
+  adsWithSpend: number;
+  army: SideNums;
+  veteran: SideNums;
+  unattributed: SideNums;
+  total: SideNums;
+  priorTotal: SideNums;
+}
+
+export interface CmoAdRow {
+  ad: string;
+  adset: string | null;
+  campaign: string | null;
+  account: string;
+  status: string | null;
+  budget: string | null;
+  daysRunning: number | null;
+  spend: number;
+  metaLeads: number | null;
+  leads: number;
+  army: number;
+  veteran: number;
+  unknown: number;
+  submissions: number;
+  won: number;
+  cps: number | null;
+  cpw: number | null;
+  revenue: number | null;
+  roas: number | null;
+  best: number | null;
+  flagged: string | null;
+}
+
+export interface CmoRepRow {
+  rep: string;
+  role: string;
+  submissions: number;
+  won: number;
+  lost: number;
+  weeklyGoal: number | null;
+  monthlyQuota: number | null;
+}
+
+export interface CmoLiveInput {
+  generatedAt: string;
+  range: { key: string; label: string; text: string; priorText: string };
+  metaAsOf: string | null;
+  ghlAsOf: string | null;
+  value: { army: number; veteran: number };
+  funder: { name: string; since: string; covers: string; earnsFrom: string[] };
+  cards: CmoCard[];
+  outsideTheCards: { leads: number; submissions: number; won: number; lost: number; note: string };
+  leadTypesInRange: { army: number; veteran: number; unknown: number; taggedBoth: number };
+  /** Every ad with spend or a contact in the range (the By ad table's ad view), submissions first. */
+  ads: CmoAdRow[];
+  /** Only ads Meta reports ACTIVE, cheapest submission first. */
+  activeAds: CmoAdRow[];
+  accountAvgCps: { account: string; avgCps: number | null; spend: number; submissions: number }[];
+  /** Every ad with a won in the range. */
+  enrollmentsByAd: CmoAdRow[];
+  ngt: {
+    totalSpendFunded: number;
+    veteranShare: number | null;
+    veteran: SideNums;
+    notEarningSpend: number;
+    months: { month: string; partial: boolean; spend: number; veteranSpend: number; veteranLeads: number; veteranSubmissions: number; veteranWon: number; costPerVeteranWon: number | null; notEarning: number }[];
+  };
+  reps: CmoRepRow[];
+  funnelDefinitions: Record<string, string>;
+}
+
+export interface BuiltContext {
+  json: string;
+  chars: number;
+  /** Ads kept in full in each table at the step that fit. */
+  adLimit: number;
+  adsListed: number;
+  adsSummarised: number;
+  /** True when even the smallest step did not fit and the JSON was cut at the cap. */
+  truncated: boolean;
+}
+
+const r2 = (v: number | null): number | null => (v === null ? null : Math.round(v * 100) / 100);
+
+function roundSide(s: SideNums): SideNums {
+  return { spend: r2(s.spend)!, leads: s.leads, submissions: s.submissions, won: s.won, lost: s.lost, revenue: r2(s.revenue)!, cpl: r2(s.cpl), cps: r2(s.cps), cpw: r2(s.cpw), roas: r2(s.roas) };
+}
+
+function roundAd(a: CmoAdRow): CmoAdRow {
+  return { ...a, spend: r2(a.spend)!, cps: r2(a.cps), cpw: r2(a.cpw), revenue: r2(a.revenue), roas: r2(a.roas) };
+}
+
+/** The rows beyond the limit, folded into one summary line so no spend or outcome is lost. */
+function summarise(rows: CmoAdRow[], listed: number, what: string): Record<string, unknown> | null {
+  const rest = rows.slice(listed);
+  if (rest.length === 0) return null;
+  const sum = rest.reduce((s, a) => ({ spend: s.spend + a.spend, leads: s.leads + a.leads, army: s.army + a.army, veteran: s.veteran + a.veteran, unknown: s.unknown + a.unknown, submissions: s.submissions + a.submissions, won: s.won + a.won }), { spend: 0, leads: 0, army: 0, veteran: 0, unknown: 0, submissions: 0, won: 0 });
+  return { note: `${rest.length} more ${what} not listed individually (ask for a narrower range to see them); their totals:`, ads: rest.length, spend: r2(sum.spend), leads: sum.leads, army: sum.army, veteran: sum.veteran, unknown: sum.unknown, submissions: sum.submissions, won: sum.won, cps: r2(sum.submissions > 0 && sum.spend > 0 ? sum.spend / sum.submissions : null) };
+}
+
+/** One compact JSON string of the live numbers, within the cap. */
+export function buildCmoContext(input: CmoLiveInput, cap: number = CMO_CONTEXT_CAP): BuiltContext {
+  const base = {
+    generatedAt: input.generatedAt,
+    range: input.range,
+    dataAsOf: { meta: input.metaAsOf ?? "no Meta sync yet", ghl: input.ghlAsOf ?? "no GHL sync yet" },
+    dollarsPerWon: input.value,
+    funder: input.funder,
+    funnelDefinitions: input.funnelDefinitions,
+    accountCards: input.cards.map((c) => ({ account: c.account, adsWithSpend: c.adsWithSpend, army: roundSide(c.army), veteran: roundSide(c.veteran), unattributed: roundSide(c.unattributed), total: roundSide(c.total), priorPeriodTotal: roundSide(c.priorTotal) })),
+    outsideTheCards: input.outsideTheCards,
+    leadTypesInRange: input.leadTypesInRange,
+    ngt: { ...input.ngt, totalSpendFunded: r2(input.ngt.totalSpendFunded), veteranShare: r2(input.ngt.veteranShare), veteran: roundSide(input.ngt.veteran), notEarningSpend: r2(input.ngt.notEarningSpend), months: input.ngt.months.map((m) => ({ ...m, spend: r2(m.spend), veteranSpend: r2(m.veteranSpend), costPerVeteranWon: r2(m.costPerVeteranWon), notEarning: r2(m.notEarning) })) },
+    reps: input.reps,
+    accountAvgCps: input.accountAvgCps.map((a) => ({ ...a, avgCps: r2(a.avgCps), spend: r2(a.spend) })),
+  };
+  const total = input.ads.length + input.activeAds.length + input.enrollmentsByAd.length;
+  let last: BuiltContext | null = null;
+  for (const limit of AD_LIMIT_STEPS) {
+    const ads = input.ads.slice(0, limit).map(roundAd);
+    const active = input.activeAds.slice(0, limit).map(roundAd);
+    const enr = input.enrollmentsByAd.slice(0, limit).map(roundAd);
+    const obj = {
+      ...base,
+      adsInRange: { listed: ads.length, of: input.ads.length, rows: ads, rest: summarise(input.ads, limit, "ads") },
+      activeAds: { listed: active.length, of: input.activeAds.length, rows: active, rest: summarise(input.activeAds, limit, "active ads") },
+      enrollmentsByAd: { listed: enr.length, of: input.enrollmentsByAd.length, rows: enr, rest: summarise(input.enrollmentsByAd, limit, "ads with a won") },
+    };
+    const json = JSON.stringify(obj);
+    const listed = ads.length + active.length + enr.length;
+    last = { json, chars: json.length, adLimit: limit, adsListed: listed, adsSummarised: total - listed, truncated: false };
+    if (json.length <= cap) return last;
+  }
+  // Even with no ad rows the context is over the cap (an enormous roster or month list): cut it so the call still goes out, and say so.
+  return { ...last!, json: last!.json.slice(0, cap - 40) + '"...TRUNCATED_AT_CAP"}', chars: cap, truncated: true };
+}
+
+// ---- the system prompt -----------------------------------------------------------------------------
+
+/** The CMO's voice and rules. `contextMd` is config/cmo-context.md; `businessJson` is config/marketing-business.json as text. */
+export function cmoSystemPrompt(contextMd: string, businessJson: string): string {
+  return `You are the CMO (chief marketing officer) for Veteran Careers Network (VCN), advising the owner and admins through their sales dashboard. You are RECOMMEND-ONLY: you have no tools, you cannot change anything in Meta or Go High Level (GHL), and you never pretend to. Say "I'd recommend" and let the humans act.
+
+How you speak:
+- Direct and numbers-first. Lead with the answer, then the evidence. Short paragraphs, plain words, headings and bullet lists where they help. No filler, no praise, no hedging language beyond what the data warrants.
+- Every recommendation cites the numbers it rests on, as they appear in the data (spend, leads, submissions, won, cost per submission, cost per won, ROAS). When you recommend scaling, holding or cutting an ad, always state the cost per won and ROAS you are working from, and say when a sample is too small to trust (a handful of submissions or wons is a weak signal; say how many you would want to see).
+- Use the funnel definitions exactly as the dashboard computes them (they are in the data under funnelDefinitions). Leads → appointments → submissions → won; lost is a lead whose live opportunity is lost. Revenue = won × the dollars VCN earns per won by lead type; never a figure GHL carries on the opportunity.
+- Say what you don't know rather than guessing. Never invent an ad, a campaign, a rep, a date or a figure that is not in the data. If the data does not contain what a question needs, say so and ask.
+- Where it helps, frame advice in terms of the offer (what the student gets and what it costs them), the lead magnet (the ad and its form: what it promises and who it attracts), and the constraint (the one step in the funnel that limits the whole: leads, submissions, or wons). Use your own words; no quotes from anyone.
+- Dates and the date range come from the data; "this month" means the range's month. Money is US dollars.
+- Keep the Army / Veteran distinction in view: VCN earns on both, the funder NGT earns only on Veteran results, and "unattributed" spend is spend whose leads are of unknown type or ads with no lead.
+
+When you need facts you don't have (pricing details, offer changes, capacity, budget ceilings, what the owner already tried), ask the admin: at most 3 questions at a time, at the END of your answer, under a heading exactly "## Questions for you", one question per line, each line starting with "Q: ". The admin can save answers to your memory (the Business Q&A below), so ask only what matters and do not repeat a question already answered there.
+
+Format: Markdown with ## headings, bullet lists, bold for the key number of a point, and simple tables (| a | b |) where a comparison needs one. No code blocks. Finish with a short "What I'd do this week" list when the question calls for action.
+
+=== BUSINESS CONTEXT (config/cmo-context.md) ===
+${contextMd.trim()}
+
+=== BUSINESS FIGURES (config/marketing-business.json) ===
+${businessJson.trim()}
+
+=== LIVE NUMBERS ===
+The user's first message carries the live numbers for the selected date range as JSON (built from the same functions the Marketing page uses). Read them before answering; they are the only figures you may use.`;
+}
+
+// ---- the built-in prompts ---------------------------------------------------------------------------
+
+export interface CmoPrompt {
+  key: string;
+  label: string;
+  prompt: string;
+}
+
+export const CMO_PROMPTS: CmoPrompt[] = [
+  {
+    key: "audit",
+    label: "Audit the dashboard",
+    prompt: "Audit the Marketing page as a tool for making ad decisions. Based on the data you were given (which is what the page shows), list what is missing or misleading for deciding where to put ad money, ranked by how much it matters, and for each item say what to add or change and why. Be specific to this business: two lead types, three ad accounts, a funder that earns on the Veteran side only.",
+  },
+  {
+    key: "weekly",
+    label: "Weekly review",
+    prompt: "Give me the weekly review for the selected range: what is working and what is not, by ad account and by lead type (Army vs Veteran), with the numbers. Cover spend, leads, submissions, won, cost per submission, cost per won and ROAS, the change against the prior period, the best and worst ads, and anything that looks off. End with what I'd do this week.",
+  },
+  {
+    key: "scale",
+    label: "How to scale",
+    prompt: "Tell me how to scale: which ads or ad sets to increase, hold, or cut, with a budget suggestion for each (per day or per week) and the reasoning. Always state the cost per won and ROAS you are working from for each one, and flag where the sample is too small to trust. Keep the funder in view: Veteran results earn for NGT, Army results earn for VCN only.",
+  },
+  {
+    key: "ngt",
+    label: "NGT summary",
+    prompt: "Write a plain-language summary for NGT, our funder, of what their spend produced this month: total spend funded, the Veteran share, Veteran leads, submissions and won, the cost per Veteran won, and the share that is not NGT-earning (Army plus unattributed), with a sentence on the trend against earlier months. Written so someone outside the business understands it; no jargon.",
+  },
+];
+
+// ---- questions for the admin -----------------------------------------------------------------------
+
+/** The questions the CMO asked at the end of an answer: lines starting "Q: " under a "Questions for you" heading (at most 3). */
+export function extractQuestions(answer: string): string[] {
+  const lines = answer.split(/\r?\n/);
+  let i = lines.findIndex((l) => /^#{1,6}\s*questions for you\b/i.test(l.trim()));
+  if (i < 0) return [];
+  const out: string[] = [];
+  for (i += 1; i < lines.length; i += 1) {
+    const l = lines[i].trim();
+    if (/^#{1,6}\s/.test(l)) break;
+    const m = l.match(/^(?:[-*]\s*|\d+[.)]\s*)?\**Q:\**\s*(.+)$/i);
+    if (m) out.push(m[1].replace(/\*\*/g, "").trim());
+    if (out.length === 3) break;
+  }
+  return out;
+}
+
+// ---- Business Q&A memory ------------------------------------------------------------------------------
+
+export const QA_HEADING = "## Business Q&A";
+
+/** One saved answer, as a Markdown bullet pair; multi-line answers are kept on indented lines. */
+export function formatQaEntry(question: string, answer: string, when: string): string {
+  const q = question.replace(/\s+/g, " ").trim();
+  const a = answer.trim().split(/\r?\n/).map((l, i) => (i === 0 ? l.trim() : `  ${l.trim()}`)).join("\n");
+  return `- **Q (${when}):** ${q}\n  **A:** ${a}\n`;
+}
+
+/**
+ * The text to APPEND to config/cmo-context.md for a saved answer. The caller
+ * appends it to the end of the file (fs.appendFileSync), never rewriting
+ * what is there; when the file has no Business Q&A heading yet, the heading
+ * comes first so the entry lands in that section.
+ */
+export function qaAppendText(existing: string, question: string, answer: string, when: string): string {
+  const hasHeading = new RegExp(`^${QA_HEADING.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`, "m").test(existing);
+  const sep = existing.length === 0 || existing.endsWith("\n") ? "" : "\n";
+  const entry = formatQaEntry(question, answer, when);
+  return hasHeading ? `${sep}\n${entry}` : `${sep}\n${QA_HEADING}\n\n${entry}`;
+}
+
+/** The chat turns the model gets: the most recent ones, within a character budget, oldest first. */
+export function trimHistory<T extends { content: string }>(turns: T[], maxChars: number): T[] {
+  const out: T[] = [];
+  let used = 0;
+  for (let i = turns.length - 1; i >= 0; i -= 1) {
+    used += turns[i].content.length;
+    if (used > maxChars && out.length > 0) break;
+    out.unshift(turns[i]);
+  }
+  return out;
+}

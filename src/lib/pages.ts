@@ -37,7 +37,7 @@ export const PAGES: PageDef[] = [
   { key: "dashboard", label: "Dashboard", path: "/", icon: "dashboard", desc: "The scorecard (admins) or your own dashboard (reps), section by section" },
   { key: "marketing", label: "Marketing", path: "/marketing", icon: "marketing", desc: "Meta ads: spend, cost per lead, appointment, submission and enrollment, ROAS, campaign tables, lead quality and alerts" },
   { key: "training", label: "Training", path: "/training", icon: "training", desc: "Training material for the sales team" },
-  { key: "askAi", label: "Ask AI", path: "/ask-ai", icon: "askai", desc: "Ask questions about the numbers in plain language" },
+  { key: "askAi", label: "Ask AI", path: "/ask-ai", icon: "askai", desc: "CMO mode: recommend-only marketing advice from the Marketing page's numbers, and free-form questions" },
   { key: "invoices", label: "Invoices", path: "/invoices", icon: "invoices", desc: "Payroll: attendance and invoices (admins see every rep's, a rep their own)" },
   { key: "settings", label: "Settings", path: "/settings", icon: "settings", desc: "Mapping (what the GHL account contains and how it is read) and who may open which page" },
 ];

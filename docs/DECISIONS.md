@@ -2014,3 +2014,63 @@ the build brief. Newest at the bottom. Each entry has the date it was decided.
     (unknown leads, zero-lead ads, exact sums), the NGT day boundary and
     month windows, and the roll-up rule without a server. Read-only against
     GHL and Meta.
+
+109. **Ask AI: CMO mode, recommend-only, with PDF exports in two themes
+    (owner request 2026-12-16).** The Ask AI page (admins only,
+    config/pages.json; a signed-in rep gets 404 for the page and for every
+    CMO route, src/proxy.ts and src/lib/cmo/guard.ts) now holds a CMO chat.
+    On every request the CMO receives: config/marketing-business.json; the
+    new editable config/cmo-context.md (what VCN sells, the two lead types
+    and what each won earns, the three ad accounts, how leads flow, the
+    team, the funder NGT and why Army ads are kept, and a "Business Q&A"
+    section); and the live numbers for the page's date range as one compact
+    JSON (src/lib/cmo/data.ts from the same functions the Marketing page
+    renders: the account cards with the Army / Veteran / unattributed split
+    and the prior period, the active ads, the enrollments by ad, the NGT
+    section month by month, the By ad table, and the reps' submissions →
+    won → lost with goal and quota), capped at 120,000 characters
+    (src/lib/cmo/context.ts: the top 50 ads of each table in full, the rest
+    summed into one line, stepping down to 25, 10 and 0 until it fits, and
+    cut at the cap with a marker if it still does not). The model
+    (config/assistant.json: the same model as the reports unless cmoModel
+    is set; cmoMaxTokens 16,000 because the model thinks before it writes
+    and both count, so a 4,000 cap returned no text at all in testing;
+    cmoEffort medium; cmoTimeoutSeconds 240) is called with no tools and as
+    a streamed response read by src/lib/cmo/stream.ts (a silent non-streamed
+    call was reset by the network at 60 seconds while the model thought), so it
+    can only write; it cannot reach Meta, GHL or this dashboard, and the
+    system prompt says it is recommend-only, speaks as a direct,
+    numbers-first CMO, uses the funnel definitions as the dashboard computes
+    them (they are in the data), says "I'd recommend", cites the numbers
+    behind every recommendation, states the cost per won and ROAS it works
+    from and flags small samples, says what it does not know rather than
+    guessing, never invents ads or figures, and frames in terms of the
+    offer, the lead magnet and the constraint only where it helps, in its
+    own words. Four built-in prompts: Audit the dashboard, Weekly review,
+    How to scale, NGT summary; free-form questions too; the chat is kept
+    per tab. When the CMO needs facts it ends with "## Questions for you"
+    and up to three "Q:" lines; the page shows an answer box per question
+    with "Save answer to CMO memory", which POSTs to /api/admin/cmo/memory
+    and APPENDS the pair to the Business Q&A section with
+    fs.appendFileSync; nothing else writes to that file and nothing in it
+    is ever rewritten by the dashboard. Every answer has "Download as PDF"
+    (POST /api/admin/cmo/pdf, the answer's Markdown laid out by
+    src/lib/cmo/pdf.ts). The PDF writer gained themes (src/lib/pdf/doc.ts:
+    "dark" = the dashboard's screen theme, "light" = white page, dark
+    text, for printing): the Marketing report keeps dark as its default,
+    the NGT monthly PDF and the CMO PDF default to white, and every export
+    has a selector for the other. The narrative's "Hormozi-style framing
+    already used by the sales-director planning" named in the request does
+    not exist in the code; the system prompt carries the offer / lead
+    magnet / constraint framing in plain words instead. Tests:
+    tests/cmo.test.mjs (no server: the context stays under the cap with 500
+    ads per table and the summarised totals equal the rows left out, a
+    smaller cap steps the limit down, the Q&A append text never repeats the
+    file and appending on disk keeps every byte, the questions parser, the
+    Markdown reader, the chat trimmer, the prompt) and
+    tests/cmo-routes.test.mjs (against the server: admin 200 with the four
+    prompts, rep 404 everywhere, visitor 401 / login, the dry run under the
+    cap for three ranges without calling the model, a save with a missing
+    field refused without touching the file, the CMO / Marketing / NGT PDFs
+    in both themes with the right defaults). Read-only against GHL and
+    Meta; the key is never logged.
