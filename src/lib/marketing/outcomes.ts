@@ -28,8 +28,8 @@ import { attributionNote, businessConfig, type BusinessConfig } from "@/lib/mark
 import { accountConfig, groupForContact, marketingConfig, type MarketingConfig } from "@/lib/marketing/config";
 import { accountDisplay, cpmOf, ctrOf, dayKeysOf, freqOf, metaByObject, NO_GROUP, NO_GROUP_LABEL, type ObjTotals } from "@/lib/marketing/data";
 import { contactTypes, parseTags, programPipelines, type TypeResult } from "@/lib/marketing/leadType";
-import { ageDays, cohortMaturing, confidenceOf, disambiguateNames, effectiveThreshold, fatigueOf, matchRateOf, perThousand, trackingGap, type Confidence, type LeadType, type Threshold } from "@/lib/marketing/rules";
-import { accountSplit, emptyOutcome, emptySplit, metricsOf, monthWindow, monthWindows, splitSpend, sumCounts, sumSplits, unknownTypeSpend, type AdOutcome, type Counts, type MonthWindow, type Side, type SideMetrics, type SplitTotals } from "@/lib/marketing/split";
+import { ageDays, capThreshold, cohortMaturing, confidenceOf, disambiguateNames, effectiveThreshold, fatigueOf, majorityType, matchRateOf, median, perThousand, trackingGap, type Confidence, type LeadType, type Threshold } from "@/lib/marketing/rules";
+import { accountSplitByAd, addOutcome, emptyOutcome, emptySplit, metricsOf, monthWindow, monthWindows, splitSpend, sumCounts, sumSplits, unknownTypeSpend, type AdForSplit, type AdOutcome, type Counts, type MonthWindow, type Side, type SideMetrics, type SplitTotals } from "@/lib/marketing/split";
 import { accountIdForSuffix, emptyPlacementCounts, placeContact, type Placement, type PlacementRule } from "@/lib/marketing/placement";
 import { emptyRow, type AdTableRow } from "@/lib/marketing/tableRows";
 import { readTargets, type Targets } from "@/lib/marketing/targets";
@@ -340,70 +340,112 @@ export function orderedAccounts(cfg: MarketingConfig): AccountRef[] {
   return list.sort((a, b) => rank(a.id) - rank(b.id) || a.label.localeCompare(b.label));
 }
 
-// ---- targets and thresholds ------------------------------------------------------------------------
+// ---- the trailing window -----------------------------------------------------------------------------
 
-export interface AccountThresholds {
-  accountId: string;
-  masked: string;
-  label: string;
-  cps: Threshold;
-  cpwVeteran: Threshold;
-  cpwArmy: Threshold;
-  /** The trailing window the provisional medians come from. */
-  windowText: string;
-  /** The trailing per-ad medians themselves (before the factor), for the Settings page. */
-  medians: { cps: number | null; cpwVeteran: number | null; cpwArmy: number | null };
+const trailingMemo = new WeakMap<Hierarchy, Map<string, OutcomeSet>>();
+
+/** The outcome set for the trailing window (config trailingDays) ending now: the headline cost per won, the confidence badge and the provisional thresholds all read it (decision #116). Computed once per hierarchy and instant. */
+export function trailingOutcomes(now: Date, h: Hierarchy, cfg: MarketingConfig, biz: BusinessConfig): OutcomeSet {
+  const start = new Date(now.getTime() - biz.thresholds.trailingDays * 86_400_000);
+  const key = `${start.toISOString()}|${now.toISOString()}`;
+  let m = trailingMemo.get(h);
+  if (!m) {
+    m = new Map();
+    trailingMemo.set(h, m);
+  }
+  let o = m.get(key);
+  if (!o) {
+    o = adOutcomes(start, now, h, cfg, biz);
+    m.set(key, o);
+  }
+  return o;
 }
+
+export const trailingWindowText = (now: Date, biz: BusinessConfig): string => fmtRangeShort(new Date(now.getTime() - biz.thresholds.trailingDays * 86_400_000), now, true);
+
+/** Median days from the lead's creation to its won, by lead type (decision #116); null without a won of that type. */
+export interface DaysToWon {
+  army: number | null;
+  veteran: number | null;
+  all: number | null;
+  sample: { army: number; veteran: number; all: number };
+}
+
+function daysToWonOf(wons: WonLine[], contacts: Map<string, ContactRow>, types: Map<string, TypeResult>): DaysToWon {
+  const by = { army: [] as number[], veteran: [] as number[], all: [] as number[] };
+  for (const w of wons) {
+    const c = w.contactId ? contacts.get(w.contactId) : undefined;
+    if (!c) continue;
+    const created = Date.parse(c.date_added);
+    const won = Date.parse(w.wonAt);
+    if (!Number.isFinite(created) || !Number.isFinite(won)) continue;
+    const d = Math.max(0, (won - created) / 86_400_000);
+    by.all.push(d);
+    const t = types.get(c.id)?.type;
+    if (t === "army" || t === "veteran") by[t].push(d);
+  }
+  const r1 = (v: number | null) => (v === null ? null : Math.round(v * 10) / 10);
+  return { army: r1(median(by.army)), veteran: r1(median(by.veteran)), all: r1(median(by.all)), sample: { army: by.army.length, veteran: by.veteran.length, all: by.all.length } };
+}
+
+// ---- targets and thresholds ------------------------------------------------------------------------
 
 export interface ThresholdSet {
   targets: Targets;
-  accounts: AccountThresholds[];
+  /** One cost-per-submission threshold for every ad account. */
+  cps: Threshold;
+  /** One cost-per-won threshold per lead type (decision #116), a provisional one capped at the revenue per won minus the rep commission. */
+  cpwVeteran: Threshold;
+  cpwArmy: Threshold;
+  caps: Record<Side, number>;
+  /** The trailing per-ad medians (before the factor and the cap) and how many ads they rest on, for the Settings page. */
+  medians: { cps: number | null; cpwVeteran: number | null; cpwArmy: number | null };
+  samples: { cps: number; cpwVeteran: number; cpwArmy: number };
+  /** The trailing window the provisional medians come from. */
+  windowText: string;
   factor: number;
   trailingDays: number;
-  byAccount: Map<string, AccountThresholds>;
 }
 
-const medianOf = (v: number[]): number | null => {
-  if (!v.length) return null;
-  const s = [...v].sort((a, b) => a - b);
-  return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
-};
+const medianOf = (v: number[]): number | null => median(v);
 
-/** The thresholds in force per account: the admin's targets when set, else the provisional trailing median x factor, else none. */
+/** The thresholds in force (decision #116: one set for every account, per lead type): the admin's targets when set, else the provisional trailing median × factor over every account's ads, capped for cost per won at the revenue per won minus the rep commission; else none. */
 export function thresholdSet(now: Date, h: Hierarchy = hierarchy(), cfg: MarketingConfig = marketingConfig(), biz: BusinessConfig = businessConfig(), targets: Targets = readTargets()): ThresholdSet {
   const t = biz.thresholds;
-  const end = now;
-  const start = new Date(now.getTime() - t.trailingDays * 86_400_000);
-  const o = adOutcomes(start, end, h, cfg, biz);
-  const cps = new Map<string, number[]>();
-  const cpwV = new Map<string, number[]>();
-  const cpwA = new Map<string, number[]>();
-  const push = (m: Map<string, number[]>, k: string, v: number) => m.set(k, [...(m.get(k) ?? []), v]);
+  const o = trailingOutcomes(now, h, cfg, biz);
+  const cps: number[] = [];
+  const cpwV: number[] = [];
+  const cpwA: number[] = [];
   for (const [adId, ad] of o.ads) {
-    const acc = h.ads.get(adId)?.accountId;
-    if (!acc || !(ad.spend > 0)) continue;
+    if (!h.ads.has(adId) || !(ad.spend > 0)) continue;
     const subs = sumCounts(ad.submissions);
-    if (subs > 0) push(cps, acc, ad.spend / subs);
-    const s = splitSpend(ad.spend, ad.leads);
-    if (ad.won.veteran > 0 && s.veteran > 0) push(cpwV, acc, s.veteran / ad.won.veteran);
-    if (ad.won.army > 0 && s.army > 0) push(cpwA, acc, s.army / ad.won.army);
+    if (subs > 0) cps.push(ad.spend / subs);
+    // Per ad, the spend goes to the ad's own lead types (the by-ad rule), so a type's cost per won is its share of the spend over its wons.
+    const sp = splitSpend(ad.spend, ad.leads);
+    if (ad.won.veteran > 0 && sp.veteran > 0) cpwV.push(sp.veteran / ad.won.veteran);
+    if (ad.won.army > 0 && sp.army > 0) cpwA.push(sp.army / ad.won.army);
   }
-  const accounts = orderedAccounts(cfg).map(
-    (a): AccountThresholds => ({
-      accountId: a.id,
-      masked: a.masked,
-      label: a.label,
-      cps: effectiveThreshold(targets.cps, cps.get(a.id) ?? [], t.provisionalFactor),
-      cpwVeteran: effectiveThreshold(targets.cpwVeteran, cpwV.get(a.id) ?? [], t.provisionalFactor),
-      cpwArmy: effectiveThreshold(targets.cpwArmy, cpwA.get(a.id) ?? [], t.provisionalFactor),
-      windowText: fmtRangeShort(start, end, true),
-      medians: { cps: medianOf(cps.get(a.id) ?? []), cpwVeteran: medianOf(cpwV.get(a.id) ?? []), cpwArmy: medianOf(cpwA.get(a.id) ?? []) },
-    }),
-  );
-  return { targets, accounts, factor: t.provisionalFactor, trailingDays: t.trailingDays, byAccount: new Map(accounts.map((a) => [a.accountId, a])) };
+  const caps: Record<Side, number> = { veteran: Math.max(0, biz.enrollmentValue.veteran - biz.economics.repCommissionPerWon), army: Math.max(0, biz.enrollmentValue.army - biz.economics.repCommissionPerWon) };
+  return {
+    targets,
+    cps: effectiveThreshold(targets.cps, cps, t.provisionalFactor),
+    cpwVeteran: capThreshold(effectiveThreshold(targets.cpwVeteran, cpwV, t.provisionalFactor), caps.veteran),
+    cpwArmy: capThreshold(effectiveThreshold(targets.cpwArmy, cpwA, t.provisionalFactor), caps.army),
+    caps,
+    medians: { cps: medianOf(cps), cpwVeteran: medianOf(cpwV), cpwArmy: medianOf(cpwA) },
+    samples: { cps: cps.length, cpwVeteran: cpwV.length, cpwArmy: cpwA.length },
+    windowText: trailingWindowText(now, biz),
+    factor: t.provisionalFactor,
+    trailingDays: t.trailingDays,
+  };
 }
 
-export const thresholdText = (th: Threshold): string => (th.value === null ? "no threshold" : `${usd0(th.value)} ${th.source === "target" ? "target" : `provisional (median × factor, ${th.sample} ad${th.sample === 1 ? "" : "s"})`}`);
+export const thresholdText = (th: Threshold): string => {
+  if (th.value === null) return "no threshold";
+  if (th.source === "target") return `${usd0(th.value)} target`;
+  const ads = `${th.sample} ad${th.sample === 1 ? "" : "s"}`;
+  return th.capped ? `${usd0(th.value)} provisional, capped (median × factor would be ${usd0(th.uncapped ?? th.value)}, ${ads})` : `${usd0(th.value)} provisional (median × factor, ${ads})`;
+};
 
 // ---- the unified ad rows ------------------------------------------------------------------------------
 
@@ -421,6 +463,9 @@ export interface AdTableData {
   smallTestSpend: number;
   trackingGapBelow: number;
   confidenceRule: { minSubmissions: number; minWon: number };
+  /** The trailing window behind the headline cost per won and the confidence badge (decision #116). */
+  trailingText: string;
+  trailingDays: number;
   coverage: { contacts: number; withAdId: number; adsetOnly: number; campaignOnly: number; none: number };
   totals: { leads: number; submissions: number; won: number; spend: Record<ViewLevel, number> };
   /** Wons in the range whose contact has no lead type (so no revenue): to be fixed in GHL. */
@@ -448,8 +493,8 @@ function pageOf(o: OutcomeSet, adId: string, accountLabel: string | null): { pag
 
 const sumC = (c: Counts) => c.army + c.veteran + c.unknown;
 
-/** One ad's row from the outcome set (no best / flag yet: those need the account thresholds). */
-function adRow(id: string, ad: AdInfo | undefined, out: AdOutcome, o: OutcomeSet, accounts: Map<string, AccountRef>, biz: BusinessConfig, now: Date, cfg: MarketingConfig): AdTableRow {
+/** One ad's row from the outcome set (no best / flag yet: those need the thresholds). `trailing` is the trailing window's outcome set (decision #116: headline cost per won, confidence). */
+function adRow(id: string, ad: AdInfo | undefined, out: AdOutcome, o: OutcomeSet, accounts: Map<string, AccountRef>, biz: BusinessConfig, now: Date, cfg: MarketingConfig, h: Hierarchy, trailing: OutcomeSet): AdTableRow {
   const r = emptyRow(`ad:${id}`, "ad", ad ? ad.displayName : `Ad …${id.slice(-6)} (not in the Meta cache)`);
   const acc = ad ? accounts.get(ad.accountId) : undefined;
   const accountLabel = ad ? (acc?.label ?? accountDisplay(ad.accountId, null, cfg)) : null;
@@ -471,7 +516,11 @@ function adRow(id: string, ad: AdInfo | undefined, out: AdOutcome, o: OutcomeSet
   r.status = ad?.effectiveStatus ?? null;
   r.startDay = ad?.createdDay ?? null;
   r.daysRunning = ageDays(Number.isFinite(created) ? created : null, now.getTime());
-  r.budget = null;
+  // The budget belongs to the ad set, or to the campaign when it holds the budget (CBO); the ad row shows its owner's (decision #116).
+  const asBudget = budgetText(ad?.adsetId ? h.adsets.get(ad.adsetId) : undefined);
+  const cpBudget = budgetText(ad?.campaignId ? h.campaigns.get(ad.campaignId) : undefined);
+  r.budget = asBudget ?? cpBudget;
+  r.budgetOwner = asBudget ? "adset" : cpBudget ? "campaign" : null;
   r.spend = ad ? out.spend : null;
   r.metaLeads = ad ? (t?.leads ?? 0) : null;
   r.leads = leads;
@@ -490,7 +539,19 @@ function adRow(id: string, ad: AdInfo | undefined, out: AdOutcome, o: OutcomeSet
   r.cpw = out.spend > 0 && won > 0 ? out.spend / won : null;
   r.revenue = ad ? revenue : null;
   r.roas = ad && out.spend > 0 ? revenue / out.spend : null;
-  r.confidence = confidenceOf(subs, won, biz.thresholds.confidence);
+  // Trailing window: the headline cost per won and the confidence badge read it, not the range (decision #116).
+  const tr = trailing.ads.get(id);
+  const trWon = tr ? sumC(tr.won) : 0;
+  const trSubs = tr ? sumC(tr.submissions) : 0;
+  r.trailingSpend = ad ? (tr?.spend ?? 0) : null;
+  r.trailingSubmissions = trSubs;
+  r.trailingWon = trWon;
+  r.trailingWonArmy = tr?.won.army ?? 0;
+  r.trailingWonVeteran = tr?.won.veteran ?? 0;
+  r.cpwTrailing = tr && tr.spend > 0 && trWon > 0 ? tr.spend / trWon : null;
+  r.majorityType = majorityType(tr && sumC(tr.leads) > 0 ? tr.leads : out.leads);
+  r.confidence = confidenceOf(trSubs, trWon, biz.thresholds.confidence);
+  r.ngtEarnings = ad && biz.funder.earnsPerWon.veteran !== null ? out.won.veteran * biz.funder.earnsPerWon.veteran : null;
   r.thumbnail = ad?.thumbnail ?? null;
   r.note = ad ? null : "This ad id is on the contact but Meta has not sent the ad (another ad account, or deleted): no name or spend.";
   r.matchRate = ad ? matchRateOf(leads, r.metaLeads) : null;
@@ -498,17 +559,18 @@ function adRow(id: string, ad: AdInfo | undefined, out: AdOutcome, o: OutcomeSet
   return r;
 }
 
-/** Best / flagged / vs-target against the account's thresholds (mutates the rows). */
-function judge(rows: AdTableRow[], h: Hierarchy, th: ThresholdSet, biz: BusinessConfig): void {
+/** Flagged / vs-target against the thresholds in force (mutates the rows): cost per submission against the one cps threshold; the trailing cost per won against the cost-per-won threshold for the row's majority lead type (decision #116). */
+function judge(rows: AdTableRow[], th: ThresholdSet, biz: BusinessConfig): void {
+  const cps = th.cps.value;
   for (const r of rows) {
     if (!r.id) continue;
-    const acc = h.ads.get(r.id)?.accountId;
-    const t = acc ? th.byAccount.get(acc) : undefined;
-    const cps = t?.cps.value ?? null;
     r.vsTarget = cps !== null && r.cps !== null ? (r.cps <= cps ? "under" : "over") : null;
+    const cpwTh = r.majorityType === "army" ? th.cpwArmy : r.majorityType === "veteran" ? th.cpwVeteran : null;
+    r.cpwTarget = cpwTh?.value ?? null;
+    r.vsCpwTarget = r.cpwTarget !== null && r.cpwTrailing !== null && r.cpwTrailing !== undefined ? (r.cpwTrailing <= r.cpwTarget ? "under" : "over") : null;
     const flagged = !r.trackingGap && r.submissions === 0 && cps !== null && (r.spend ?? 0) > biz.thresholds.flagSpendMultiple * cps;
     r.flagged = flagged;
-    r.flagReason = flagged ? `No submission on ${usd0(r.spend ?? 0)} of spend, more than ${biz.thresholds.flagSpendMultiple}× the ${t?.cps.source === "target" ? "target" : "provisional"} cost per submission of ${usd0(cps as number)} for ${t?.label ?? "the account"} (flag at ${usd0(biz.thresholds.flagSpendMultiple * (cps as number))}).` : null;
+    r.flagReason = flagged ? `No submission on ${usd0(r.spend ?? 0)} of spend, more than ${biz.thresholds.flagSpendMultiple}× the ${th.cps.source === "target" ? "target" : "provisional"} cost per submission of ${usd0(cps as number)}.` : null;
   }
 }
 
@@ -517,7 +579,7 @@ function sortBySubs(a: AdTableRow, b: AdTableRow): number {
 }
 
 /** The fallback and roll-up rows of one By ad view, from the same contacts. */
-function viewRows(o: OutcomeSet, h: Hierarchy, view: ViewLevel, adRows: Map<string, AdTableRow>, accounts: Map<string, AccountRef>, biz: BusinessConfig, cfg: MarketingConfig, now: Date): AdTableRow[] {
+function viewRows(o: OutcomeSet, h: Hierarchy, view: ViewLevel, adRows: Map<string, AdTableRow>, accounts: Map<string, AccountRef>, biz: BusinessConfig, cfg: MarketingConfig, now: Date, trailing: OutcomeSet): AdTableRow[] {
   const { since, until } = dayKeysOf(o);
   const groupLabels = new Map<string, string>([...cfg.campaigns.map((g) => [g.key, g.label] as [string, string]), [NO_GROUP, NO_GROUP_LABEL]]);
   const spendAt = view === "ad" ? null : metaByObject(view, since, until);
@@ -531,7 +593,7 @@ function viewRows(o: OutcomeSet, h: Hierarchy, view: ViewLevel, adRows: Map<stri
     const [kind, id] = key.split(":", 2) as [string, string];
     if (view === "ad" && kind === "ad") {
       // Ad rows come from the unified set; an ad the set does not know (an id Meta never sent) gets an unknown row.
-      r = adRows.get(id) ?? adRow(id, undefined, emptyOutcome(), o, accounts, biz, now, cfg);
+      r = adRows.get(id) ?? adRow(id, undefined, emptyOutcome(), o, accounts, biz, now, cfg, h, trailing);
       rows.set(key, r);
       return r;
     }
@@ -551,6 +613,7 @@ function viewRows(o: OutcomeSet, h: Hierarchy, view: ViewLevel, adRows: Map<stri
       r.status = own ? (as?.effectiveStatus ?? null) : null;
       r.startDay = own ? dayOf(as?.createdTime ?? null) : null;
       r.budget = own ? budgetText(as) : null;
+      r.budgetOwner = own && r.budget ? "adset" : null;
       r.spend = own && as ? (t?.spend ?? 0) : null;
       r.metaLeads = own && as ? (t?.leads ?? 0) : null;
       r.note = !as ? "This ad set id is on the contact but Meta has not sent the ad set: no name or spend." : own ? null : "Contacts with an Adset ID but no AD ID: their spend sits under the ad set's ads above.";
@@ -570,6 +633,7 @@ function viewRows(o: OutcomeSet, h: Hierarchy, view: ViewLevel, adRows: Map<stri
       r.status = own ? (cp?.effectiveStatus ?? null) : null;
       r.startDay = own ? dayOf(cp?.createdTime ?? null) : null;
       r.budget = own ? budgetText(cp) : null;
+      r.budgetOwner = own && r.budget ? "campaign" : null;
       r.spend = own && cp ? (t?.spend ?? 0) : null;
       r.metaLeads = own && cp ? (t?.leads ?? 0) : null;
       r.note = !cp ? "This campaign id is on the contact but Meta has not sent the campaign: no name or spend." : own ? null : "Contacts with a Campaign ID but no AD ID or Adset ID: their spend sits under the campaign's ad sets and ads above.";
@@ -630,9 +694,35 @@ function viewRows(o: OutcomeSet, h: Hierarchy, view: ViewLevel, adRows: Map<stri
       rowFor({ level: view, adId: null, adsetId: view === "adset" ? id : null, campaignId: view === "campaign" ? id : (h.adsets.get(id)?.campaignId ?? null), accountId: t.accountId, known: true, groupKey: NO_GROUP });
     }
   }
+  // The trailing window rolled up to this view's level (decision #116), for the own ad set / campaign rows' headline cost per won and confidence.
+  const trailingAt = new Map<string, AdOutcome>();
+  if (view !== "ad") {
+    for (const [adId, out] of trailing.ads) {
+      const info = h.ads.get(adId);
+      const k = view === "adset" ? info?.adsetId : info?.campaignId;
+      if (!k) continue;
+      const acc = trailingAt.get(k) ?? emptyOutcome();
+      addOutcome(acc, out);
+      trailingAt.set(k, acc);
+    }
+  }
+  const perWon = biz.funder.earnsPerWon.veteran;
   const list = [...rows.values()];
   for (const r of list) {
     if (view === "ad" && r.level === "ad") continue;
+    if (r.spend !== null && r.id) {
+      const tr = trailingAt.get(r.id);
+      const trWon = tr ? sumC(tr.won) : 0;
+      const trSubs = tr ? sumC(tr.submissions) : 0;
+      r.trailingSpend = tr?.spend ?? 0;
+      r.trailingSubmissions = trSubs;
+      r.trailingWon = trWon;
+      r.trailingWonArmy = tr?.won.army ?? 0;
+      r.trailingWonVeteran = tr?.won.veteran ?? 0;
+      r.cpwTrailing = tr && tr.spend > 0 && trWon > 0 ? tr.spend / trWon : null;
+      r.majorityType = majorityType(tr && sumC(tr.leads) > 0 ? tr.leads : r);
+    }
+    r.ngtEarnings = r.spend !== null && perWon !== null ? r.wonVeteran * perWon : null;
     const pm = pagesOf.get(r.key);
     if (pm && pm.size) {
       r.page = [...pm].sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0]))[0][0];
@@ -649,7 +739,7 @@ function viewRows(o: OutcomeSet, h: Hierarchy, view: ViewLevel, adRows: Map<stri
     }
     r.matchRate = r.spend !== null ? matchRateOf(r.leads, r.metaLeads) : null;
     r.trackingGap = trackingGap(r.matchRate, biz.thresholds.trackingGapBelow);
-    r.confidence = confidenceOf(r.submissions, r.won, biz.thresholds.confidence);
+    r.confidence = r.spend !== null && r.id && r.trailingSubmissions !== undefined ? confidenceOf(r.trailingSubmissions, r.trailingWon ?? 0, biz.thresholds.confidence) : confidenceOf(r.submissions, r.won, biz.thresholds.confidence);
   }
   list.sort(sortBySubs);
   return list;
@@ -658,17 +748,19 @@ function viewRows(o: OutcomeSet, h: Hierarchy, view: ViewLevel, adRows: Map<stri
 /** Every per-ad table for the range, from one computation. */
 export function adTable(range: DateRange, now: Date, cfg: MarketingConfig = marketingConfig(), biz: BusinessConfig = businessConfig(), h: Hierarchy = hierarchy(), th: ThresholdSet = thresholdSet(now, h, cfg, biz)): AdTableData {
   const o = adOutcomes(range.start, range.end, h, cfg, biz);
+  const trailing = trailingOutcomes(now, h, cfg, biz);
   const accounts = new Map(orderedAccounts(cfg).map((a) => [a.id, a]));
   const rowsById = new Map<string, AdTableRow>();
-  for (const [id, out] of o.ads) rowsById.set(id, adRow(id, h.ads.get(id), out, o, accounts, biz, now, cfg));
+  for (const [id, out] of o.ads) rowsById.set(id, adRow(id, h.ads.get(id), out, o, accounts, biz, now, cfg, h, trailing));
   const rows = [...rowsById.values()].filter((r) => r.known);
-  judge(rows, h, th, biz);
+  judge(rows, th, biz);
   rows.sort(sortBySubs);
-  // Active: cheapest submission first; the best badges go to the three cheapest at or under the account's threshold.
-  const active = rows.filter((r) => r.status === "ACTIVE").sort((x, y) => (x.cps === null ? 1 : 0) - (y.cps === null ? 1 : 0) || (x.cps ?? 0) - (y.cps ?? 0) || (y.spend ?? 0) - (x.spend ?? 0) || x.name.localeCompare(y.name));
-  active.filter((r) => r.cps !== null && r.vsTarget === "under" && !r.trackingGap).slice(0, 3).forEach((r, i) => (r.best = i + 1));
+  // Active (decision #116): cheapest trailing cost per won first (then cheapest submission); the best badges go to the three cheapest trailing costs per won at or under the cost-per-won threshold for the ad's majority type, no tracking gap.
+  const nul = (v: number | null | undefined) => (v === null || v === undefined ? 1 : 0);
+  const active = rows.filter((r) => r.status === "ACTIVE").sort((x, y) => nul(x.cpwTrailing) - nul(y.cpwTrailing) || (x.cpwTrailing ?? 0) - (y.cpwTrailing ?? 0) || nul(x.cps) - nul(y.cps) || (x.cps ?? 0) - (y.cps ?? 0) || (y.spend ?? 0) - (x.spend ?? 0) || x.name.localeCompare(y.name));
+  active.filter((r) => r.cpwTrailing !== null && r.cpwTrailing !== undefined && r.vsCpwTarget === "under" && !r.trackingGap).slice(0, 3).forEach((r, i) => (r.best = i + 1));
   const enrollments = rows.filter((r) => r.won > 0).sort((x, y) => y.won - x.won || (x.cpw ?? Infinity) - (y.cpw ?? Infinity) || x.name.localeCompare(y.name));
-  const views = { ad: viewRows(o, h, "ad", rowsById, accounts, biz, cfg, now), adset: viewRows(o, h, "adset", rowsById, accounts, biz, cfg, now), campaign: viewRows(o, h, "campaign", rowsById, accounts, biz, cfg, now) };
+  const views = { ad: viewRows(o, h, "ad", rowsById, accounts, biz, cfg, now, trailing), adset: viewRows(o, h, "adset", rowsById, accounts, biz, cfg, now, trailing), campaign: viewRows(o, h, "campaign", rowsById, accounts, biz, cfg, now, trailing) };
   const coverage = { contacts: o.leads.length, withAdId: 0, adsetOnly: 0, campaignOnly: 0, none: 0 };
   for (const c of o.leads) {
     const a = o.attribution.get(c.id);
@@ -701,6 +793,8 @@ export function adTable(range: DateRange, now: Date, cfg: MarketingConfig = mark
     smallTestSpend: biz.thresholds.smallTestSpend,
     trackingGapBelow: biz.thresholds.trackingGapBelow,
     confidenceRule: biz.thresholds.confidence,
+    trailingText: trailingWindowText(now, biz),
+    trailingDays: biz.thresholds.trailingDays,
     coverage,
     totals: { leads: o.leads.length, submissions: o.ledger.length, won: o.wons.length, spend: spendTotals },
     unknownWons,
@@ -719,6 +813,8 @@ export interface CohortData {
   trailingDays: number;
   trailingText: string;
   totals: { leads: number; submissions: number; won: number };
+  /** Median days from lead created to won for the cohort's wons to date, by type (decision #116). */
+  daysToWon: DaysToWon;
 }
 
 /** Leads created in the range, by ad: their submissions and wons up to now, with the trailing cost per won and (for new ads) submissions per $1,000. */
@@ -728,14 +824,10 @@ export function cohortByAd(range: DateRange, now: Date, table: AdTableData, cfg:
   const toDateEnd = new Date(Math.max(now.getTime(), range.end.getTime()));
   const ledger = submissionLedger(range.start, toDateEnd).filter((l) => l.contactId && cohort.has(l.contactId));
   const wons = wonEventsBetween(range.start, toDateEnd).filter((w) => w.contactId && cohort.has(w.contactId));
-  const trailing = adOutcomes(new Date(now.getTime() - biz.thresholds.trailingDays * 86_400_000), now, h, cfg, biz);
   const rows = new Map<string, AdTableRow>();
   for (const r of table.rows) {
     if (r.leads === 0 || !r.id) continue;
     const c: AdTableRow = { ...r, best: null, flagged: false, flagReason: null, cohortSubmissions: 0, cohortWon: 0, cohortWonArmy: 0, cohortWonVeteran: 0, cohortWonUnknown: 0 };
-    const tr = trailing.ads.get(r.id);
-    const trWon = tr ? sumC(tr.won) : 0;
-    c.cpwTrailing = tr && tr.spend > 0 && trWon > 0 ? tr.spend / trWon : null;
     c.subsPerThousand = r.daysRunning !== null && r.daysRunning < biz.thresholds.newAdDays && r.spend !== null ? perThousand(r.submissions, r.spend) : null;
     rows.set(r.id, c);
   }
@@ -767,6 +859,7 @@ export function cohortByAd(range: DateRange, now: Date, table: AdTableData, cfg:
     trailingDays: biz.thresholds.trailingDays,
     trailingText: fmtRangeShort(new Date(now.getTime() - biz.thresholds.trailingDays * 86_400_000), now, true),
     totals: { leads: list.reduce((s, r) => s + r.leads, 0), submissions: ledger.filter((l) => adOf(l.contactId)).length, won: wons.filter((w) => adOf(w.contactId)).length },
+    daysToWon: daysToWonOf(wons, o.contacts, o.types),
   };
 }
 
@@ -797,7 +890,7 @@ export function fatigueByAd(range: DateRange, now: Date, table: AdTableData, cfg
   for (const id of ids) {
     const ad = h.ads.get(id);
     if (!ad) continue;
-    const base = table.rows.find((r) => r.id === id) ?? adRow(id, ad, cur.ads.get(id) ?? emptyOutcome(), cur, accounts, biz, now, cfg);
+    const base = table.rows.find((r) => r.id === id) ?? adRow(id, ad, cur.ads.get(id) ?? emptyOutcome(), cur, accounts, biz, now, cfg, h, trailingOutcomes(now, h, cfg, biz));
     const tc = cur.meta.get(id);
     const tp = prior.meta.get(id);
     const cSubs = sumC((cur.ads.get(id) ?? emptyOutcome()).submissions);
@@ -836,7 +929,7 @@ export interface RepAdRow {
   lost: number;
 }
 
-/** Leads created in the range by the rep who owns them (the chosen live opportunity's owner, else the contact's assignee) and the ad they came from, with appointments, submissions and wons to date and lost. */
+/** Leads created in the range by the rep assigned to them and the ad they came from, with appointments, submissions and wons to date and lost. The rep is the contact's assigned user in GHL (decision #116), else the owner of its live opportunity; "Unassigned" when neither. */
 export function repByAd(range: DateRange, now: Date, table: AdTableData, h: Hierarchy = hierarchy()): { rows: RepAdRow[]; reps: string[] } {
   const o = table.outcomes;
   const toDateEnd = new Date(Math.max(now.getTime(), range.end.getTime()));
@@ -852,7 +945,7 @@ export function repByAd(range: DateRange, now: Date, table: AdTableData, h: Hier
     const a = o.attribution.get(c.id);
     const adId = a?.level === "ad" && a.known && a.adId ? a.adId : null;
     const ad = adId ? h.ads.get(adId) : undefined;
-    const owner = o.owners.get(c.id) ?? null;
+    const owner = c.assigned_to || o.owners.get(c.id) || null;
     const key = `${owner ?? "-"}|${adId ?? "-"}`;
     let r = rows.get(key);
     if (!r) {
@@ -889,6 +982,10 @@ export interface AccountCard {
   adsWithSpend: number;
   /** How the card's leads were attributed (decision #111): by an AD ID on the contact (ad level), by an Adset / Campaign ID only (coarse), or placed on the account by source, form or tag. adLevel + coarse + placed = split.total.leads. */
   attributed: { adLevel: number; coarse: number; placed: number };
+  /** The trailing window (decision #116): the headline cost per won per side comes from here, not from the range. */
+  trailing: { split: SplitTotals; metrics: Record<Side | "total", SideMetrics>; windowText: string };
+  /** The funder's return on the card: Veteran won × its earnings per Veteran won, and that over the card's spend; null when not configured. */
+  ngt: { earnings: number | null; roas: number | null };
 }
 
 export interface SplitCards {
@@ -904,7 +1001,16 @@ export interface SplitCards {
   prevLabel: string;
   /** True when the range is in progress (its won and ROAS changes against the prior period are "early"). */
   partial: boolean;
+  trailingText: string;
+  trailingDays: number;
+  /** Median days from lead created to won for the wons landed in the range (every card), by type. */
+  daysToWon: DaysToWon;
+  earnsPerWon: number | null;
+  /** The spend rule in one line (the cards' label). */
+  spendRule: string;
 }
+
+export const SPEND_RULE_LABEL = "spend by ad; tracking-gap spend assigned to no-id leads";
 
 function metricsFor(s: SplitTotals): Record<Side | "total", SideMetrics> {
   return { army: metricsOf(s.army), veteran: metricsOf(s.veteran), total: metricsOf(s.total) };
@@ -912,16 +1018,16 @@ function metricsFor(s: SplitTotals): Record<Side | "total", SideMetrics> {
 
 type AccountSplit = { split: SplitTotals; adsWithSpend: number; attributed: { adLevel: number; coarse: number; placed: number } };
 
-/** The split per account for one window, keyed by account id: the account's ads plus the contacts known only to its ad set or campaign plus the leads placed on it (decision #111: all its leads share its spend). */
-function accountSplits(o: OutcomeSet, h: Hierarchy, accounts: { id: string }[], value: Record<Side, number>): Map<string, AccountSplit> {
-  const adsBy = new Map<string, AdOutcome[]>();
+/** The split per account for one window, keyed by account id (decision #116, spend by ad): each ad's spend by its own leads' types; a tracking-gap ad's spend assigned to the account's no-id leads (contacts known only to its ad set or campaign, and leads placed on it) by their type shares; lead-count share only as the fallback. */
+function accountSplits(o: OutcomeSet, h: Hierarchy, accounts: { id: string }[], biz: BusinessConfig): Map<string, AccountSplit> {
+  const adsBy = new Map<string, AdForSplit[]>();
   const ids = new Set<string>(accounts.map((a) => a.id));
   for (const [adId, ad] of o.ads) {
     const accountId = h.ads.get(adId)?.accountId;
     if (!accountId) continue;
     ids.add(accountId);
     const list = adsBy.get(accountId) ?? [];
-    list.push(ad);
+    list.push({ out: ad, metaLeads: o.meta.get(adId)?.leads ?? 0 });
     adsBy.set(accountId, list);
   }
   for (const id of o.coarse.keys()) ids.add(id);
@@ -935,29 +1041,34 @@ function accountSplits(o: OutcomeSet, h: Hierarchy, accounts: { id: string }[], 
     if (coarse) extras.push(coarse);
     if (placed) extras.push(placed);
     out.set(id, {
-      split: accountSplit(ads, extras, value),
-      adsWithSpend: ads.filter((a) => a.spend > 0).length,
-      attributed: { adLevel: ads.reduce((n, a) => n + sumCounts(a.leads), 0), coarse: coarse ? sumCounts(coarse.leads) : 0, placed: placed ? sumCounts(placed.leads) : 0 },
+      split: accountSplitByAd(ads, extras, biz.enrollmentValue, biz.thresholds.trackingGapBelow),
+      adsWithSpend: ads.filter((a) => a.out.spend > 0).length,
+      attributed: { adLevel: ads.reduce((n, a) => n + sumCounts(a.out.leads), 0), coarse: coarse ? sumCounts(coarse.leads) : 0, placed: placed ? sumCounts(placed.leads) : 0 },
     });
   }
   return out;
 }
 
 /** The per-account cards and the All accounts card for the range, with the prior period for the deltas. */
-export function splitCards(range: DateRange, cfg: MarketingConfig = marketingConfig(), biz: BusinessConfig = businessConfig(), h: Hierarchy = hierarchy()): SplitCards {
+export function splitCards(range: DateRange, cfg: MarketingConfig = marketingConfig(), biz: BusinessConfig = businessConfig(), h: Hierarchy = hierarchy(), now: Date = new Date()): SplitCards {
   const value = biz.enrollmentValue;
+  const perWon = biz.funder.earnsPerWon.veteran;
   const accounts = orderedAccounts(cfg);
   const cur = adOutcomes(range.start, range.end, h, cfg, biz);
   const prev = adOutcomes(range.prevStart, range.prevEnd, h, cfg, biz);
-  const curBy = accountSplits(cur, h, accounts, value);
-  const prevBy = accountSplits(prev, h, accounts, value);
+  const curBy = accountSplits(cur, h, accounts, biz);
+  const prevBy = accountSplits(prev, h, accounts, biz);
+  const trailingText = trailingWindowText(now, biz);
+  const trailBy = accountSplits(trailingOutcomes(now, h, cfg, biz), h, accounts, biz);
+  const trailingOf = (sp: SplitTotals | undefined): AccountCard["trailing"] => ({ split: sp ?? emptySplit(), metrics: metricsFor(sp ?? emptySplit()), windowText: trailingText });
+  const ngtOf = (sp: SplitTotals): AccountCard["ngt"] => (perWon === null ? { earnings: null, roas: null } : { earnings: sp.veteran.won * perWon, roas: sp.total.spend > 0 ? (sp.veteran.won * perWon) / sp.total.spend : null });
   const ids = [...new Set([...accounts.map((a) => a.id), ...curBy.keys(), ...prevBy.keys()])];
   const cards: AccountCard[] = ids.map((id) => {
     const meta = accounts.find((a) => a.id === id);
     const none: AccountSplit = { split: emptySplit(), adsWithSpend: 0, attributed: { adLevel: 0, coarse: 0, placed: 0 } };
     const c = curBy.get(id) ?? none;
     const p = prevBy.get(id) ?? none;
-    return { masked: meta?.masked ?? maskAccountId(id), label: meta?.label ?? accountDisplay(id, null, cfg), split: c.split, prev: p.split, metrics: metricsFor(c.split), prevMetrics: metricsFor(p.split), adsWithSpend: c.adsWithSpend, attributed: c.attributed };
+    return { masked: meta?.masked ?? maskAccountId(id), label: meta?.label ?? accountDisplay(id, null, cfg), split: c.split, prev: p.split, metrics: metricsFor(c.split), prevMetrics: metricsFor(p.split), adsWithSpend: c.adsWithSpend, attributed: c.attributed, trailing: trailingOf(trailBy.get(id)?.split), ngt: ngtOf(c.split) };
   });
   const allSplit = sumSplits(cards.map((c) => c.split));
   const allPrev = sumSplits(cards.map((c) => c.prev));
@@ -970,6 +1081,8 @@ export function splitCards(range: DateRange, cfg: MarketingConfig = marketingCon
     prevMetrics: metricsFor(allPrev),
     adsWithSpend: cards.reduce((s, c) => s + c.adsWithSpend, 0),
     attributed: { adLevel: cards.reduce((s, c) => s + c.attributed.adLevel, 0), coarse: cards.reduce((s, c) => s + c.attributed.coarse, 0), placed: cards.reduce((s, c) => s + c.attributed.placed, 0) },
+    trailing: trailingOf(sumSplits(cards.map((c) => c.trailing.split))),
+    ngt: ngtOf(allSplit),
   };
   const o = cur.outside;
   return {
@@ -982,6 +1095,11 @@ export function splitCards(range: DateRange, cfg: MarketingConfig = marketingCon
     rangeLabel: range.label,
     prevLabel: fmtRangeShort(range.prevStart, range.prevEnd, true),
     partial: range.partial,
+    trailingText,
+    trailingDays: biz.thresholds.trailingDays,
+    daysToWon: daysToWonOf(cur.wons, cur.contacts, cur.types),
+    earnsPerWon: perWon,
+    spendRule: SPEND_RULE_LABEL,
   };
 }
 
@@ -1016,6 +1134,8 @@ export interface NgtData {
   earnsPerWon: number | null;
   earnings: number | null;
   earningsRoas: number | null;
+  /** Veterans that came from Army-targeted ads (ads whose leads since the funder's first day are mostly Army): leads, submissions and wons (decision #116). */
+  vetFromArmyAds: { ads: number; leads: number; submissions: number; won: number };
 }
 
 /** The window's instants: the day's start in New York, and the day after the last day. */
@@ -1034,7 +1154,7 @@ const earningsOf = (vetWon: number, spend: number, perWon: number | null): { ear
 function ngtMonthFor(w: MonthWindow, h: Hierarchy, cfg: MarketingConfig, biz: BusinessConfig): NgtMonth {
   const { start, end } = windowRange(w);
   const o = adOutcomes(start, end, h, cfg, biz);
-  const split = sumSplits([...accountSplits(o, h, orderedAccounts(cfg), biz.enrollmentValue).values()].map((x) => x.split));
+  const split = sumSplits([...accountSplits(o, h, orderedAccounts(cfg), biz).values()].map((x) => x.split));
   return { ...w, split, metrics: metricsFor(split), ...earningsOf(split.veteran.won, split.total.spend, biz.funder.earnsPerWon.veteran) };
 }
 
@@ -1057,6 +1177,15 @@ export function ngtData(now: Date, cfg: MarketingConfig = marketingConfig(), biz
   const until = nyDayKey(now);
   const months = monthWindows(biz.funder.since, until).map((w) => ngtMonthFor(w, h, cfg, biz));
   const total = sumSplits(months.map((m) => m.split));
+  const whole = adOutcomes(parseNyDay(biz.funder.since) ?? now, now, h, cfg, biz);
+  const vetFromArmyAds = { ads: 0, leads: 0, submissions: 0, won: 0 };
+  for (const ad of whole.ads.values()) {
+    if (majorityType(ad.leads) !== "army") continue;
+    vetFromArmyAds.ads += 1;
+    vetFromArmyAds.leads += ad.leads.veteran;
+    vetFromArmyAds.submissions += ad.submissions.veteran;
+    vetFromArmyAds.won += ad.won.veteran;
+  }
   return {
     ...funderInfo(biz),
     until,
@@ -1066,6 +1195,7 @@ export function ngtData(now: Date, cfg: MarketingConfig = marketingConfig(), biz
     veteranShare: total.total.spend > 0 ? total.veteran.spend / total.total.spend : null,
     notEarningSpend: total.army.spend + total.unattributed.spend,
     ...earningsOf(total.veteran.won, total.total.spend, biz.funder.earnsPerWon.veteran),
+    vetFromArmyAds,
   };
 }
 
@@ -1084,7 +1214,7 @@ export interface MtdMarketing {
   split: SplitTotals;
   metrics: Record<Side | "total", SideMetrics>;
   /** The three cheapest active ads by cost per submission (ads with a submission, no tracking gap). */
-  topAds: { name: string; campaign: string | null; account: string; spend: number; submissions: number; cps: number; confidence: Confidence; vsTarget: AdTableRow["vsTarget"] }[];
+  topAds: { name: string; campaign: string | null; account: string; spend: number; submissions: number; cps: number; cpwTrailing: number | null; confidence: Confidence; vsTarget: AdTableRow["vsTarget"] }[];
   flagged: { name: string; account: string; spend: number; reason: string }[];
   trackingGaps: { name: string; account: string; matchRate: number }[];
   outside: SplitCards["outside"];
@@ -1092,8 +1222,8 @@ export interface MtdMarketing {
   placement: Record<PlacementRule, number>;
   attributed: AccountCard["attributed"];
   value: Record<Side, number>;
-  /** The thresholds in force per account, in words. */
-  thresholds: { account: string; cps: string }[];
+  /** The thresholds in force, in words (decision #116: one set for every account; cost per won per lead type). */
+  thresholds: { account: string; cps: string; cpwVeteran?: string; cpwArmy?: string }[];
   typeRule: string;
 }
 
@@ -1101,7 +1231,7 @@ export interface MtdMarketing {
 export function monthToDate(now: Date, cfg: MarketingConfig = marketingConfig(), biz: BusinessConfig = businessConfig()): MtdMarketing {
   const range = resolveRange("this_month", now);
   const h = hierarchy();
-  const cards = splitCards(range, cfg, biz, h);
+  const cards = splitCards(range, cfg, biz, h, now);
   const table = adTable(range, now, cfg, biz, h);
   return {
     rangeText: fmtRangeShort(range.start, range.end, true),
@@ -1110,14 +1240,14 @@ export function monthToDate(now: Date, cfg: MarketingConfig = marketingConfig(),
     topAds: table.active
       .filter((r) => r.cps !== null && !r.trackingGap)
       .slice(0, 3)
-      .map((r) => ({ name: r.name, campaign: r.campaignName, account: r.accountLabel ?? "—", spend: r.spend ?? 0, submissions: r.submissions, cps: r.cps as number, confidence: r.confidence, vsTarget: r.vsTarget })),
+      .map((r) => ({ name: r.name, campaign: r.campaignName, account: r.accountLabel ?? "—", spend: r.spend ?? 0, submissions: r.submissions, cps: r.cps as number, cpwTrailing: r.cpwTrailing ?? null, confidence: r.confidence, vsTarget: r.vsTarget })),
     flagged: table.active.filter((r) => r.flagged).map((r) => ({ name: r.name, account: r.accountLabel ?? "—", spend: r.spend ?? 0, reason: r.flagReason ?? "" })),
     trackingGaps: table.active.filter((r) => r.trackingGap).map((r) => ({ name: r.name, account: r.accountLabel ?? "—", matchRate: r.matchRate as number })),
     outside: cards.outside,
     placement: cards.placement,
     attributed: cards.all.attributed,
     value: biz.enrollmentValue,
-    thresholds: table.thresholds.accounts.map((a) => ({ account: a.label, cps: thresholdText(a.cps) })),
+    thresholds: [{ account: "every ad account", cps: thresholdText(table.thresholds.cps), cpwVeteran: thresholdText(table.thresholds.cpwVeteran), cpwArmy: thresholdText(table.thresholds.cpwArmy) }],
     typeRule: "Lead type by the pipeline of the contact's most recently updated opportunity (Army CA → Army, Veteran G.I. Bill → Veteran); tags only when there is no opportunity.",
   };
 }

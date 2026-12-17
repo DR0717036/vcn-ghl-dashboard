@@ -25,7 +25,7 @@ import { computeStatusCards } from "@/lib/appointments";
 import { groupsFor, NO_GROUP } from "@/lib/marketing/data";
 import { businessConfig } from "@/lib/marketing/business";
 import { marketingConfig } from "@/lib/marketing/config";
-import { adTable, cohortByAd, fatigueByAd, hierarchy, ngtData, splitCards, unknownTypeSpend } from "@/lib/marketing/outcomes";
+import { adTable, cohortByAd, fatigueByAd, hierarchy, ngtData, splitCards, trailingOutcomes, unknownTypeSpend } from "@/lib/marketing/outcomes";
 import { splitDiffs, sumSplits } from "@/lib/marketing/split";
 import type { AdTableRow } from "@/lib/marketing/tableRows";
 import { nyDayKey } from "@/lib/dates";
@@ -119,8 +119,11 @@ export interface MarketingCheck {
     trackingGaps: number;
     flagged: number;
     best: number;
-    thresholds: { masked: string; cps: number | null; source: string }[];
-    rows: { id: string; leads: number; army: number; veteran: number; unknown: number; submissions: number; won: number; metaLeads: number | null; spend: number | null }[];
+    /** Decision #116: one threshold set for every account; a provisional cost per won is capped at the revenue per won minus the rep commission. */
+    thresholds: { cps: number | null; cpsSource: string; cpwVeteran: number | null; cpwArmy: number | null; capped: { veteran: boolean; army: boolean }; caps: { veteran: number; army: number } };
+    /** Ads with a budget shown, and how many carry the owner marker (every ad row with a budget must name its owner). */
+    budgets: { rows: number; owned: number };
+    rows: { id: string; leads: number; army: number; veteran: number; unknown: number; submissions: number; won: number; metaLeads: number | null; spend: number | null; cpwTrailing: number | null; ngtEarnings: number | null }[];
   };
   /** The Army vs Veteran split cards (decision #108): the account cards must add up to the All accounts card in every part, the All card plus the contacts outside the cards must equal the funnel, the All card's spend must equal the ad-level spend, and the NGT month for the range must equal the All card. */
   split: {
@@ -129,12 +132,20 @@ export interface MarketingCheck {
     outside: { leads: number; submissions: number; won: number };
     /** Leads without a usable Meta id by the rule that placed them (none = Unplaced). */
     placement: { page: number; source: number; tag: number; none: number };
-    ngt: { months: number; spend: number; vetSpend: number; vetWon: number; monthSpend: number | null; earnings: number | null; earningsRoas: number | null };
+    ngt: { months: number; spend: number; vetSpend: number; vetWon: number; monthSpend: number | null; earnings: number | null; earningsRoas: number | null; vetFromArmyAds: { ads: number; leads: number; submissions: number; won: number } };
+    /** Median days from lead created to won (All accounts card). */
+    daysToWon: { army: number | null; veteran: number | null; all: number | null };
   };
   diffs: string[];
 }
 
 export interface SplitCardCheck {
+  /** Decision #116: spend assigned to no-id leads by the tracking-gap rule, spend shared by lead count (the fallback), the trailing window's spend and wons, the funder's earnings. */
+  gapSpend: number;
+  fallbackSpend: number;
+  trailingSpend: number;
+  trailingWon: number;
+  ngtEarned: number | null;
   masked: string;
   label: string;
   spend: number;
@@ -221,15 +232,32 @@ function marketingCheck(range: DateRange, subsTotal: number | null, now: Date = 
   if (table.enrollments.some((r) => r.won === 0)) diffs.push("Enrollments by ad: a row with no won");
   for (const r of table.active) {
     if (r.trackingGap && (r.flagged || r.best)) diffs.push(`Active ads: ${r.name} has a tracking gap but carries a verdict (flagged ${r.flagged}, best ${r.best})`);
-    if (r.best && r.vsTarget !== "under") diffs.push(`Active ads: ${r.name} is badged best but is not at or under the account's threshold`);
+    if (r.best && r.vsCpwTarget !== "under") diffs.push(`Active ads: ${r.name} is badged best but its trailing cost per won is not at or under the threshold for its majority type`);
   }
-  for (const r of table.rows) if (r.confidence !== ((r.submissions < biz.thresholds.confidence.minSubmissions || r.won < biz.thresholds.confidence.minWon) ? "low" : "ok")) diffs.push(`${r.name}: confidence badge does not follow the rule`);
+  // Decision #116: the best badges follow the trailing cost per won order; confidence reads the trailing window; the thresholds are one set, a provisional cost per won never above its cap.
+  const bestRows = table.active.filter((r) => r.best).sort((a, b) => (a.best ?? 0) - (b.best ?? 0));
+  for (let i = 1; i < bestRows.length; i++) if ((bestRows[i].cpwTrailing ?? Infinity) < (bestRows[i - 1].cpwTrailing ?? Infinity) - 0.005) diffs.push(`Active ads: best #${bestRows[i].best} (${bestRows[i].name}) is cheaper per trailing won than best #${bestRows[i - 1].best}`);
+  for (const r of table.rows) {
+    const subs = r.trailingSubmissions ?? r.submissions;
+    const won = r.trailingWon ?? r.won;
+    if (r.confidence !== ((subs < biz.thresholds.confidence.minSubmissions || won < biz.thresholds.confidence.minWon) ? "low" : "ok")) diffs.push(`${r.name}: confidence badge does not follow the trailing rule`);
+    if (r.trailingSpend !== null && r.trailingSpend !== undefined && (r.trailingWon ?? 0) > 0 && Math.abs((r.cpwTrailing ?? 0) - r.trailingSpend / (r.trailingWon ?? 1)) > 0.01) diffs.push(`${r.name}: trailing cost per won is not trailing spend / trailing won`);
+    if (r.level === "ad" && r.budget && !r.budgetOwner) diffs.push(`${r.name}: a budget is shown with no owner marked`);
+    if (biz.funder.earnsPerWon.veteran !== null && r.ngtEarnings !== null && r.ngtEarnings !== undefined && Math.abs(r.ngtEarnings - r.wonVeteran * biz.funder.earnsPerWon.veteran) > 0.01) diffs.push(`${r.name}: NGT earned is not Veteran won x earnings per won`);
+  }
+  const th = table.thresholds;
+  for (const [k, cap] of [["cpwVeteran", th.caps.veteran], ["cpwArmy", th.caps.army]] as const) {
+    const t = th[k];
+    if (t.source === "provisional" && t.value !== null && t.value > cap + 0.005) diffs.push(`thresholds: provisional ${k} ${t.value} is above its cap ${cap}`);
+    if (t.source === "provisional" && t.capped && t.value !== cap) diffs.push(`thresholds: ${k} is marked capped but is not at the cap`);
+  }
+  if (Math.abs(th.caps.veteran - (biz.enrollmentValue.veteran - biz.economics.repCommissionPerWon)) > 0.005 || Math.abs(th.caps.army - (biz.enrollmentValue.army - biz.economics.repCommissionPerWon)) > 0.005) diffs.push("thresholds: the caps are not revenue per won minus the rep commission");
   if (cohort.totals.leads !== table.rows.filter((r) => r.leads > 0).reduce((s, r) => s + r.leads, 0)) diffs.push(`Cohort: rows' leads ${cohort.totals.leads} differ from the ads with leads in the range`);
   for (const r of cohort.rows) if ((r.cohortSubmissions ?? 0) + 0 < 0 || (r.cohortWon ?? 0) < 0) diffs.push(`Cohort: ${r.name} has a negative count`);
   for (const r of cohort.rows) if ((r.cohortWonArmy ?? 0) + (r.cohortWonVeteran ?? 0) + (r.cohortWonUnknown ?? 0) !== (r.cohortWon ?? 0)) diffs.push(`Cohort: ${r.name}: won by type does not add up to won to date`);
   // The split cards (decision #108): parts add up to the whole, the whole plus the outside contacts equals the funnel, spend equals the ad-level spend; the unattributed share is the no-lead share plus the unknown-type share.
-  const sc = splitCards(range, cfg, biz, h);
-  const card = (c: (typeof sc)["all"]): SplitCardCheck => ({ masked: c.masked, label: c.label, spend: c.split.total.spend, armySpend: c.split.army.spend, vetSpend: c.split.veteran.spend, unattrSpend: c.split.unattributed.spend, noLeadSpend: c.split.noLeadSpend, unknownTypeSpend: unknownTypeSpend(c.split), leads: c.split.total.leads, submissions: c.split.total.submissions, won: c.split.total.won, lost: c.split.total.lost, revenue: c.split.total.revenue, attributedAd: c.attributed.adLevel, attributedCoarse: c.attributed.coarse, placed: c.attributed.placed });
+  const sc = splitCards(range, cfg, biz, h, now);
+  const card = (c: (typeof sc)["all"]): SplitCardCheck => ({ gapSpend: c.split.gapSpend, fallbackSpend: c.split.fallbackSpend, trailingSpend: c.trailing.split.total.spend, trailingWon: c.trailing.split.total.won, ngtEarned: c.ngt.earnings, masked: c.masked, label: c.label, spend: c.split.total.spend, armySpend: c.split.army.spend, vetSpend: c.split.veteran.spend, unattrSpend: c.split.unattributed.spend, noLeadSpend: c.split.noLeadSpend, unknownTypeSpend: unknownTypeSpend(c.split), leads: c.split.total.leads, submissions: c.split.total.submissions, won: c.split.total.won, lost: c.split.total.lost, revenue: c.split.total.revenue, attributedAd: c.attributed.adLevel, attributedCoarse: c.attributed.coarse, placed: c.attributed.placed });
   // Placement (decision #111): every card's leads are ad-level + coarse + placed; the placed leads across the cards equal the leads the rules placed; the rules' counts plus the ad-id leads equal every lead in the range; the Unplaced row is the "none" count.
   for (const c of [...sc.accounts, sc.all]) if (c.attributed.adLevel + c.attributed.coarse + c.attributed.placed !== c.split.total.leads) diffs.push(`${c.label}: attributed ${c.attributed.adLevel} + ${c.attributed.coarse} + ${c.attributed.placed} differ from the card's ${c.split.total.leads} leads`);
   const pc = sc.placement;
@@ -246,6 +274,30 @@ function marketingCheck(range: DateRange, subsTotal: number | null, now: Date = 
   if (sc.all.split.total.won + sc.outside.won !== g.all.enrollments) diffs.push(`split cards' wons ${sc.all.split.total.won} plus outside ${sc.outside.won} differ from the funnel's ${g.all.enrollments}`);
   if (Math.abs(sc.all.split.total.spend - byAd.ad.spend) > 0.05) diffs.push(`split cards' spend ${sc.all.split.total.spend.toFixed(2)} differs from the ad-level spend ${byAd.ad.spend.toFixed(2)}`);
   if (sc.all.split.total.revenue !== sc.all.split.army.won * sc.value.army + sc.all.split.veteran.won * sc.value.veteran) diffs.push(`split cards: revenue ${sc.all.split.total.revenue} is not won x value`);
+  // Decision #116: the spend rule's parts. Gap spend and fallback spend are each part of the attributed spend (never above it); the cards' gap spend sums to the All card; the trailing figures sum too; NGT earned is Veteran won x earnings per won; the no-lead spend covers every ad with spend and no lead (Meta or GHL).
+  for (const c of [...sc.accounts, sc.all]) {
+    const attributed = c.split.army.spend + c.split.veteran.spend + c.split.unattributed.spend - c.split.noLeadSpend;
+    if (c.split.gapSpend > attributed + 0.01) diffs.push(`${c.label}: tracking-gap spend ${c.split.gapSpend.toFixed(2)} exceeds the attributed spend ${attributed.toFixed(2)}`);
+    if (c.split.fallbackSpend > attributed + 0.01) diffs.push(`${c.label}: fallback spend ${c.split.fallbackSpend.toFixed(2)} exceeds the attributed spend ${attributed.toFixed(2)}`);
+    if (c.split.gapSpend > 0 && c.split.fallbackSpend > 0) diffs.push(`${c.label}: both the tracking-gap rule and the fallback were used`);
+    if (c.split.gapSpend > 0 && c.attributed.coarse + c.attributed.placed === 0) diffs.push(`${c.label}: tracking-gap spend assigned but the card has no no-id leads`);
+    if (sc.earnsPerWon !== null && (c.ngt.earnings === null || Math.abs(c.ngt.earnings - c.split.veteran.won * sc.earnsPerWon) > 0.01)) diffs.push(`${c.label}: NGT earned ${c.ngt.earnings} is not Veteran won ${c.split.veteran.won} x ${sc.earnsPerWon}`);
+    if (c.ngt.earnings !== null && c.split.total.spend > 0 && Math.abs((c.ngt.roas ?? 0) - c.ngt.earnings / c.split.total.spend) > 0.0001) diffs.push(`${c.label}: NGT ROAS is not earned / spend`);
+    if (c.trailing.split.total.won > 0 && Math.abs((c.trailing.metrics.total.cpw ?? 0) - c.trailing.split.total.spend / c.trailing.split.total.won) > 0.01) diffs.push(`${c.label}: trailing cost per won is not trailing spend / trailing won`);
+  }
+  if (Math.abs(sc.accounts.reduce((t, c) => t + c.split.gapSpend, 0) - sc.all.split.gapSpend) > 0.01) diffs.push("split cards: tracking-gap spend does not add up across accounts");
+  if (Math.abs(sc.accounts.reduce((t, c) => t + c.trailing.split.total.spend, 0) - sc.all.trailing.split.total.spend) > 0.01) diffs.push("split cards: trailing spend does not add up across accounts");
+  if (sc.accounts.reduce((t, c) => t + c.trailing.split.total.won, 0) !== sc.all.trailing.split.total.won) diffs.push("split cards: trailing wons do not add up across accounts");
+  // The trailing window on the All card equals the trailing outcome set's own spend (one computation, decision #116); the ad rows (ads present in the range) carry a subset of it.
+  const trailingSet = trailingOutcomes(now, h, cfg, biz);
+  const trailingAdSpend = [...trailingSet.ads.values()].reduce((t, a) => t + a.spend, 0);
+  if (Math.abs(sc.all.trailing.split.total.spend - trailingAdSpend) > 0.05) diffs.push(`All accounts trailing spend ${sc.all.trailing.split.total.spend.toFixed(2)} differs from the trailing window's ad spend ${trailingAdSpend.toFixed(2)}`);
+  const rowsTrailing = table.rows.reduce((t, r) => t + (r.trailingSpend ?? 0), 0);
+  if (rowsTrailing > sc.all.trailing.split.total.spend + 0.05) diffs.push(`the range's ad rows carry ${rowsTrailing.toFixed(2)} of trailing spend, more than the All accounts card's ${sc.all.trailing.split.total.spend.toFixed(2)}`);
+  // Median days lead -> won: a figure whenever that type has a won on the cards, none otherwise.
+  const dw = sc.daysToWon;
+  if ((dw.army === null) !== (dw.sample.army === 0) || (dw.veteran === null) !== (dw.sample.veteran === 0)) diffs.push("days to won: a median without wons or wons without a median");
+  if (dw.sample.army + dw.sample.veteran > dw.sample.all) diffs.push("days to won: the typed samples exceed the total");
   // Type coverage: Army + Veteran + unknown = every lead in the range, and the typing sources add up too.
   const cov = sc.coverage;
   if (cov.army + cov.veteran + cov.unknown !== cov.leads) diffs.push(`lead types ${cov.army} + ${cov.veteran} + ${cov.unknown} do not add up to the ${cov.leads} leads`);
@@ -286,10 +338,11 @@ function marketingCheck(range: DateRange, subsTotal: number | null, now: Date = 
       trackingGaps: table.rows.filter((r) => r.trackingGap).length,
       flagged: table.active.filter((r) => r.flagged).length,
       best: table.active.filter((r) => r.best).length,
-      thresholds: table.thresholds.accounts.map((a) => ({ masked: a.masked, cps: a.cps.value, source: a.cps.source })),
-      rows: table.rows.map((r) => ({ id: r.id as string, leads: r.leads, army: r.army, veteran: r.veteran, unknown: r.unknown, submissions: r.submissions, won: r.won, metaLeads: r.metaLeads, spend: r.spend })),
+      thresholds: { cps: th.cps.value, cpsSource: th.cps.source, cpwVeteran: th.cpwVeteran.value, cpwArmy: th.cpwArmy.value, capped: { veteran: Boolean(th.cpwVeteran.capped), army: Boolean(th.cpwArmy.capped) }, caps: th.caps },
+      budgets: { rows: table.rows.filter((r) => r.level === "ad" && r.budget).length, owned: table.rows.filter((r) => r.level === "ad" && r.budget && r.budgetOwner).length },
+      rows: table.rows.map((r) => ({ id: r.id as string, leads: r.leads, army: r.army, veteran: r.veteran, unknown: r.unknown, submissions: r.submissions, won: r.won, metaLeads: r.metaLeads, spend: r.spend, cpwTrailing: r.cpwTrailing ?? null, ngtEarnings: r.ngtEarnings ?? null })),
     },
-    split: { accounts: sc.accounts.map(card), all: card(sc.all), outside: { leads: sc.outside.leads, submissions: sc.outside.submissions, won: sc.outside.won }, placement: sc.placement, ngt: { months: ngt.months.length, spend: ngt.total.total.spend, vetSpend: ngt.total.veteran.spend, vetWon: ngt.total.veteran.won, monthSpend: ngtMonth ? ngtMonth.split.total.spend : null, earnings: ngt.earnings, earningsRoas: ngt.earningsRoas } },
+    split: { accounts: sc.accounts.map(card), all: card(sc.all), outside: { leads: sc.outside.leads, submissions: sc.outside.submissions, won: sc.outside.won }, placement: sc.placement, ngt: { months: ngt.months.length, spend: ngt.total.total.spend, vetSpend: ngt.total.veteran.spend, vetWon: ngt.total.veteran.won, monthSpend: ngtMonth ? ngtMonth.split.total.spend : null, earnings: ngt.earnings, earningsRoas: ngt.earningsRoas, vetFromArmyAds: ngt.vetFromArmyAds }, daysToWon: { army: dw.army, veteran: dw.veteran, all: dw.all } },
     diffs,
   };
 }

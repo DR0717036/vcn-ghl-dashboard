@@ -65,7 +65,7 @@ function input(nAds) {
     fatigue: { windowDays: 7, window: "Dec 10 – Dec 16, 2026", priorWindow: "Dec 3 – Dec 9, 2026", rows: [] },
     economics: { repCommissionPerWon: 250, vcnPerWon: { army: 1160, veteran: 1500 }, funderEarnsPerVeteranWon: 9942 },
     attribution: { completeFrom: "2026-12-16", note: "Per-ad attribution complete from Dec 16, 2026; earlier leads arrived via Zapier or manual upload without ad IDs.", typeRule: "pipeline first" },
-    targets: { set: { cps: null, cpwVeteran: null, cpwArmy: null, updatedAt: null }, perAccount: [{ account: "Cyber Careers Network page", cps: 460, cpsSource: "provisional" }] },
+    targets: { set: { cps: null, cpwVeteran: null, cpwArmy: null, updatedAt: null }, inForce: { window: "Sep 18 – Dec 17, 2026", factor: 1.5, cps: { value: 460, source: "provisional", text: "$460 provisional (median × factor, 9 ads)", capped: false, cap: null, adsBehindIt: 9 }, cpwVeteran: { value: 1250, source: "provisional", text: "$1,250 provisional, capped", capped: true, cap: 1250, adsBehindIt: 4 }, cpwArmy: { value: 910, source: "provisional", text: "$910 provisional, capped", capped: true, cap: 910, adsBehindIt: 3 }, caps: { veteran: 1250, army: 910 } } },
     ngt: { totalSpendFunded: 71410.31, veteranShare: 0.62, veteran: side(44006, 3554, 230, 67), notEarningSpend: 27404, earnsPerVeteranWon: 9942, earnings: 666114, earningsRoas: 9.33, months: Array.from({ length: 6 }, (_, i) => ({ month: `Month ${i}`, partial: i === 5, spend: 10000 + i, veteranSpend: 6000 + i, veteranLeads: 500, veteranSubmissions: 30, veteranWon: 10, costPerVeteranWon: 600, notEarning: 4000 })) },
     reps: Array.from({ length: 8 }, (_, i) => ({ rep: `Rep ${i}`, role: "full-time", submissions: i, won: 1, lost: 2, weeklyGoal: 5, monthlyQuota: 20 })),
     funnelDefinitions: { leads: "contacts created in the range", won: "first won per opportunity" },
@@ -95,7 +95,8 @@ describe("CMO context builder: under the cap with 500 ads, the rest summarised",
     assert.equal(j.accountCards[3].total.spend, 4500);
     assert.equal(j.ngt.months.length, 6);
     assert.equal(j.ngt.earnings, 666114, "the funder's return is in the context");
-    assert.equal(j.targets.perAccount[0].cpsSource, "provisional", "the thresholds in force are in the context");
+    assert.equal(j.targets.inForce.cps.source, "provisional", "the thresholds in force are in the context");
+    assert.equal(j.targets.inForce.cpwVeteran.capped, true, "the capped cost-per-won threshold is in the context");
     assert.equal(j.economics.funderEarnsPerVeteranWon, 9942);
     assert.equal(j.unknownTypeWons.length, 1);
     assert.equal(j.cohort.of, 0);

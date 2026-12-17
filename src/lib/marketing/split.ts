@@ -2,14 +2,14 @@
 // docs/DECISIONS.md #108). Pure, no imports, so tests/marketing-split.test.mjs
 // can load it directly; the cache reads are in src/lib/marketing/outcomes.ts.
 //
-// The rule: for each ad, count its GHL leads by type (army, veteran or
-// "unknown"; the type itself is decided in src/lib/marketing/rules.ts,
-// pipeline first, tags as the fallback) and split the ad's spend in those
-// proportions. Unknown leads
-// take their share of spend too, reported as "unattributed"; an ad with spend
-// and no leads is wholly unattributed. Ad sets, campaigns, accounts and "all
-// accounts" are sums of their ads' splits, so the parts always add up to the
-// whole. Revenue = won count x the enrollment value of the lead's type (from
+// The rule (decision #116, spend by ad): each ad's spend goes to the types of
+// its own id-attributed GHL leads (the type itself is decided in
+// src/lib/marketing/rules.ts, pipeline first, tags as the fallback); a
+// tracking-gap ad's spend is assigned to the account's no-id leads by their
+// type shares; an ad with spend and no lead at all is "unattributed"; the
+// unknown-type leads' share is unattributed too. Lead-count share over every
+// lead is only the fallback (accountSplit). Ad sets, campaigns, accounts and
+// "all accounts" are sums, so the parts always add up to the whole. Revenue = won count x the enrollment value of the lead's type (from
 // config/marketing-business.json), never GHL's Opportunity Value; ROAS =
 // revenue / spend. A won whose contact has no type counts as won but earns no
 // revenue here (its value is unknown), and the page says so.
@@ -97,8 +97,14 @@ export interface SplitTotals {
   noLeadSpend: number;
   /** Ads summed. */
   ads: number;
+  /** Decision #116: spend of tracking-gap ads (Meta reports leads, GHL id-leads under the cutoff share of them) assigned to the account's no-id leads (placed by source / form / tag, or known only to an ad set or campaign) by those leads' type shares. */
+  gapSpend: number;
+  /** Tracking-gap ads whose spend was assigned that way. */
+  gapAds: number;
+  /** Spend divided by lead-count share across every lead (the fallback rule, used only when an account has no-id leads but no tracking-gap ad to carry spend to them). */
+  fallbackSpend: number;
 }
-export const emptySplit = (): SplitTotals => ({ army: zeroSide(), veteran: zeroSide(), unattributed: zeroSide(), total: zeroSide(), zeroLeadAds: 0, noLeadSpend: 0, ads: 0 });
+export const emptySplit = (): SplitTotals => ({ army: zeroSide(), veteran: zeroSide(), unattributed: zeroSide(), total: zeroSide(), zeroLeadAds: 0, noLeadSpend: 0, ads: 0, gapSpend: 0, gapAds: 0, fallbackSpend: 0 });
 
 /** The unknown-type leads' share of the unattributed spend (never negative). */
 export const unknownTypeSpend = (s: SplitTotals): number => Math.max(0, s.unattributed.spend - s.noLeadSpend);
@@ -112,7 +118,7 @@ export function splitAd(ad: AdOutcome, value: Record<Side, number>): SplitTotals
   const unattributed: SideFigures = { spend: s.unattributed, leads: ad.leads.unknown, submissions: ad.submissions.unknown, won: ad.won.unknown, lost: ad.lost.unknown, revenue: 0 };
   const total: SideFigures = { spend: ad.spend, leads: sumCounts(ad.leads), submissions: sumCounts(ad.submissions), won: sumCounts(ad.won), lost: sumCounts(ad.lost), revenue: army.revenue + veteran.revenue };
   const noLeads = ad.spend > 0 && sumCounts(ad.leads) === 0;
-  return { army, veteran, unattributed, total, zeroLeadAds: noLeads ? 1 : 0, noLeadSpend: noLeads ? ad.spend : 0, ads: 1 };
+  return { army, veteran, unattributed, total, zeroLeadAds: noLeads ? 1 : 0, noLeadSpend: noLeads ? ad.spend : 0, ads: 1, gapSpend: 0, gapAds: 0, fallbackSpend: 0 };
 }
 
 function addCounts(a: Counts, b: Counts): void {
@@ -156,6 +162,78 @@ export function accountSplit(ads: Iterable<AdOutcome>, extras: Iterable<AdOutcom
   // Clamp: with no unknown-type lead the residue of attributable minus the two sides can be a negative zero, which would print as "-0.00".
   s.unattributed = { spend: Math.max(0, s.noLeadSpend + sp.unattributed), leads: all.leads.unknown, submissions: all.submissions.unknown, won: all.won.unknown, lost: all.lost.unknown, revenue: 0 };
   s.total = { spend: all.spend, leads: sumCounts(all.leads), submissions: sumCounts(all.submissions), won: sumCounts(all.won), lost: sumCounts(all.lost), revenue: s.army.revenue + s.veteran.revenue };
+  s.fallbackSpend = attributable;
+  return s;
+}
+
+/** One ad as the by-ad rule sees it (decision #116): its spend and id-attributed GHL outcomes for the window, and Meta's own lead count for it. */
+export interface AdForSplit {
+  out: AdOutcome;
+  metaLeads: number | null;
+}
+
+/** A tracking-gap ad as the split sees it: Meta reports leads and GHL's id-leads are under the cutoff share of them (none at all included). */
+export function isGapAd(a: AdForSplit, gapBelow: number): boolean {
+  return a.metaLeads !== null && a.metaLeads > 0 && sumCounts(a.out.leads) / a.metaLeads < gapBelow;
+}
+
+/**
+ * One ad account's split by ad, not by lead count (owner request 2026-12-17; decision #116).
+ * - An ad with GHL id-leads splits its own spend by its own leads' types.
+ * - A tracking-gap ad (Meta leads, but GHL id-leads under the cutoff) has its spend assigned to the account's no-id leads (`noId`: placed leads and
+ *   contacts known only to an ad set or campaign), split by those leads' type shares. Each gap ad's share of those leads is in proportion to its Meta
+ *   lead count, which at the account level is the same as pooling the gap ads' spend; the pool is reported as `gapSpend`.
+ * - An ad with spend and no Meta lead (and no GHL lead) stays unattributed (`noLeadSpend`).
+ * - With no-id leads but no tracking-gap ad there is nothing to carry spend to them, so the account falls back to lead-count share over every lead
+ *   (`accountSplit`, reported as `fallbackSpend`). With tracking-gap ads but no no-id leads, a gap ad's spend goes by its own few leads, or is unattributed when it has none.
+ * Counts (leads, submissions, won, lost) are the same whatever the rule: every lead on the account is counted once by its type.
+ */
+export function accountSplitByAd(ads: Iterable<AdForSplit>, noId: Iterable<AdOutcome>, value: Record<Side, number>, gapBelow: number): SplitTotals {
+  const list = [...ads];
+  const noIdAll = emptyOutcome();
+  for (const x of noId) addOutcome(noIdAll, { ...x, spend: 0 });
+  const noIdLeads = sumCounts(noIdAll.leads);
+  const gaps = list.filter((a) => a.out.spend > 0 && isGapAd(a, gapBelow));
+  if (gaps.length === 0 && noIdLeads > 0) return accountSplit(list.map((a) => a.out), [noIdAll], value);
+  const s = emptySplit();
+  const all = emptyOutcome();
+  let army = 0;
+  let veteran = 0;
+  let unattributed = 0;
+  const take = (spend: number, leads: Counts) => {
+    const sp = splitSpend(spend, leads);
+    army += sp.army;
+    veteran += sp.veteran;
+    unattributed += sp.unattributed;
+  };
+  let pool = 0;
+  for (const a of list) {
+    s.ads += 1;
+    addOutcome(all, a.out);
+    const spend = a.out.spend;
+    if (!(spend > 0)) continue;
+    const ghl = sumCounts(a.out.leads);
+    if (isGapAd(a, gapBelow) && noIdLeads > 0) {
+      pool += spend;
+    } else if (ghl === 0) {
+      s.zeroLeadAds += 1;
+      s.noLeadSpend += spend;
+      unattributed += spend;
+    } else {
+      take(spend, a.out.leads);
+    }
+  }
+  if (pool > 0) {
+    take(pool, noIdAll.leads);
+    s.gapSpend = pool;
+    s.gapAds = gaps.length;
+  }
+  addOutcome(all, noIdAll);
+  const side = (k: Side, spend: number): SideFigures => ({ spend, leads: all.leads[k], submissions: all.submissions[k], won: all.won[k], lost: all.lost[k], revenue: all.won[k] * value[k] });
+  s.army = side("army", army);
+  s.veteran = side("veteran", veteran);
+  s.unattributed = { spend: Math.max(0, unattributed), leads: all.leads.unknown, submissions: all.submissions.unknown, won: all.won.unknown, lost: all.lost.unknown, revenue: 0 };
+  s.total = { spend: all.spend, leads: sumCounts(all.leads), submissions: sumCounts(all.submissions), won: sumCounts(all.won), lost: sumCounts(all.lost), revenue: s.army.revenue + s.veteran.revenue };
   return s;
 }
 
@@ -177,6 +255,9 @@ export function addSplit(a: SplitTotals, b: SplitTotals): SplitTotals {
   a.zeroLeadAds += b.zeroLeadAds;
   a.noLeadSpend += b.noLeadSpend;
   a.ads += b.ads;
+  a.gapSpend += b.gapSpend;
+  a.gapAds += b.gapAds;
+  a.fallbackSpend += b.fallbackSpend;
   return a;
 }
 
@@ -212,6 +293,8 @@ export function splitDiffs(a: SplitTotals, b: SplitTotals, label: string, tolera
     }
   }
   if (Math.abs(a.noLeadSpend - b.noLeadSpend) > tolerance) out.push(`${label}: no-lead spend ${a.noLeadSpend.toFixed(2)} vs ${b.noLeadSpend.toFixed(2)}`);
+  if (Math.abs(a.gapSpend - b.gapSpend) > tolerance) out.push(`${label}: tracking-gap spend ${a.gapSpend.toFixed(2)} vs ${b.gapSpend.toFixed(2)}`);
+  if (Math.abs(a.fallbackSpend - b.fallbackSpend) > tolerance) out.push(`${label}: fallback (lead-share) spend ${a.fallbackSpend.toFixed(2)} vs ${b.fallbackSpend.toFixed(2)}`);
   return out;
 }
 

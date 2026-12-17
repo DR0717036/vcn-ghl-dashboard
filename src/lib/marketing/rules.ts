@@ -109,6 +109,10 @@ export interface Threshold {
   source: ThresholdSource;
   /** How many values the provisional median rests on (0 for a set target). */
   sample: number;
+  /** Decision #116: true when a provisional value was brought down to the cap (revenue per won minus the rep commission); `uncapped` keeps the median × factor it would have been. */
+  capped?: boolean;
+  uncapped?: number;
+  cap?: number;
 }
 
 /** The target when the admin set one; else the provisional threshold from the trailing values; else none. */
@@ -116,6 +120,20 @@ export function effectiveThreshold(target: number | null | undefined, trailingVa
   if (typeof target === "number" && Number.isFinite(target) && target > 0) return { value: target, source: "target", sample: 0 };
   const p = provisionalThreshold(trailingValues, factor);
   return p === null ? { value: null, source: "none", sample: 0 } : { value: p, source: "provisional", sample: trailingValues.length };
+}
+
+/** A provisional threshold is capped at `cap` (decision #116: the revenue per won minus the rep commission, so a "good" ad is never one that loses money); a target the admin set is never capped. */
+export function capThreshold(th: Threshold, cap: number | null): Threshold {
+  if (cap === null || !Number.isFinite(cap) || th.source !== "provisional" || th.value === null) return th;
+  if (th.value <= cap) return { ...th, cap };
+  return { ...th, value: cap, capped: true, uncapped: th.value, cap };
+}
+
+/** The lead type most of the counts belong to; null on a tie (no lead included). */
+export function majorityType(c: { army: number; veteran: number }): "army" | "veteran" | null {
+  if (c.army > c.veteran) return "army";
+  if (c.veteran > c.army) return "veteran";
+  return null;
 }
 
 // ---- cohorts ---------------------------------------------------------------------------------------------

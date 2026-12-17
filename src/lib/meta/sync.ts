@@ -22,8 +22,8 @@ import { nyDayKey } from "@/lib/dates";
 import { accountConfig, marketingConfig } from "@/lib/marketing/config";
 import { getMetaEnv, maskAccountId, metaConfigured } from "@/lib/meta/env";
 import { metaUsagePeak, type MetaErr, type MetaResult } from "@/lib/meta/http";
-import { getAccount, insights, listAds, listAdsets, listCampaigns, type InsightLevel, type InsightRow, type Page } from "@/lib/meta/read";
-import { toDaily, upsertAccount, upsertAds, upsertAdsets, upsertCampaigns, upsertInsights, upsertNamesFromInsights } from "@/lib/meta/store";
+import { getAccount, insights, listAds, listAdsets, listCampaigns, type InsightLevel, type InsightRow, type Page, getLeadForm, leadFormOf } from "@/lib/meta/read";
+import { leadFormsToCheck, toDaily, upsertAccount, upsertAds, upsertAdsets, upsertCampaigns, upsertInsights, upsertLeadForm, upsertNamesFromInsights } from "@/lib/meta/store";
 
 export const META_SYNC_KIND = "meta";
 const RUN_BUDGET_MS = 8 * 60 * 1000;
@@ -208,6 +208,19 @@ export async function runMetaSync(trigger: "scheduler" | "manual"): Promise<Meta
         if (a.ok) {
           upsertAds(act, a.items, nowIso);
           entities.push({ name: "ads", count: a.items.length });
+          // Decision #116: the lead form behind each ad, read once per form a week (GET /{form_id}); unreadable with the ads token alone, and then the reason is kept.
+          const toCheck = leadFormsToCheck(a.items.map((ad) => leadFormOf(ad.creative).formId ?? ""), nowIso).slice(0, 25);
+          let formsRead = 0;
+          for (const formId of toCheck) {
+            const f = await getLeadForm(formId);
+            if (f.ok) {
+              upsertLeadForm(formId, { name: f.data.name ?? null, status: f.data.status ?? null, locale: f.data.locale ?? null }, null, nowIso);
+              formsRead += 1;
+            } else {
+              upsertLeadForm(formId, null, describe(f), nowIso);
+            }
+          }
+          if (toCheck.length) entities.push({ name: `lead forms checked (${formsRead} readable)`, count: toCheck.length });
         } else {
           entityErr = `ads ${describe(a.err)}`;
           onErr(a.err);

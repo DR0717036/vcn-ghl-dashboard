@@ -29,8 +29,9 @@ export interface AdTableRow {
   /** First day the Meta object existed (YYYY-MM-DD, New York), from Meta's created time. */
   startDay: string | null;
   daysRunning: number | null;
-  /** Budget text ("$50 / day", "$1,200 lifetime"): only on the row of the level that owns it (ad set, or campaign), never on an ad. */
+  /** Budget text ("$50 / day", "$1,200 lifetime") of the level that owns it: the ad set, or the campaign when it holds the budget (CBO). An ad row shows its owner's budget, marked by `budgetOwner` (decision #116). */
   budget: string | null;
+  budgetOwner?: "adset" | "campaign" | null;
   /** The Meta object's own spend for the window; null when the row is not a Meta object at this level. */
   spend: number | null;
   /** Meta's own lead results for the object; null when not a Meta object. */
@@ -71,8 +72,21 @@ export interface AdTableRow {
   cohortWonArmy?: number;
   cohortWonVeteran?: number;
   cohortWonUnknown?: number;
-  /** Trailing cost per won for the ad (spend / wons over the trailing window). */
+  /** Trailing cost per won for the ad (spend / wons over the trailing window ending today): the headline cost per won (decision #116); `cpw` is the range's (wons landed in range). */
   cpwTrailing?: number | null;
+  /** The trailing window's own figures behind cpwTrailing and the confidence badge; trailingSpend is null when the row is not a Meta object at its level. */
+  trailingSpend?: number | null;
+  trailingSubmissions?: number;
+  trailingWon?: number;
+  trailingWonArmy?: number;
+  trailingWonVeteran?: number;
+  /** The lead type most of the row's leads belong to (trailing window when it has leads there, else the range); null on a tie. */
+  majorityType?: "army" | "veteran" | null;
+  /** The cost-per-won threshold for the majority type, and the trailing cost per won against it ("best" needs "under"). */
+  cpwTarget?: number | null;
+  vsCpwTarget?: "under" | "over" | null;
+  /** The funder's earnings from the row: Veteran won × its earnings per Veteran won (config); null when not configured or the row has no spend of its own. */
+  ngtEarnings?: number | null;
   /** Submissions per $1,000 of spend; only for ads younger than the new-ad limit. */
   subsPerThousand?: number | null;
   maturing?: boolean;
@@ -143,6 +157,8 @@ export function sumRows(rows: readonly AdTableRow[], key: string, name: string):
   let hasMeta = false;
   let revenue = 0;
   let hasRevenue = false;
+  let hasTrailing = false;
+  let ngt: number | null = null;
   for (const r of rows) {
     if (r.spend !== null) {
       spend += r.spend;
@@ -174,7 +190,21 @@ export function sumRows(rows: readonly AdTableRow[], key: string, name: string):
     out.cohortWonVeteran = (out.cohortWonVeteran ?? 0) + (r.cohortWonVeteran ?? 0);
     out.cohortWonUnknown = (out.cohortWonUnknown ?? 0) + (r.cohortWonUnknown ?? 0);
     out.spendWindow = (out.spendWindow ?? 0) + (r.spendWindow ?? 0);
+    if (r.trailingSpend !== null && r.trailingSpend !== undefined) {
+      out.trailingSpend = (out.trailingSpend ?? 0) + r.trailingSpend;
+      hasTrailing = true;
+    }
+    out.trailingSubmissions = (out.trailingSubmissions ?? 0) + (r.trailingSubmissions ?? 0);
+    out.trailingWon = (out.trailingWon ?? 0) + (r.trailingWon ?? 0);
+    out.trailingWonArmy = (out.trailingWonArmy ?? 0) + (r.trailingWonArmy ?? 0);
+    out.trailingWonVeteran = (out.trailingWonVeteran ?? 0) + (r.trailingWonVeteran ?? 0);
+    if (r.ngtEarnings !== null && r.ngtEarnings !== undefined) {
+      ngt = (ngt ?? 0) + r.ngtEarnings;
+    }
   }
+  out.cpwTrailing = hasTrailing && (out.trailingSpend ?? 0) > 0 && (out.trailingWon ?? 0) > 0 ? (out.trailingSpend as number) / (out.trailingWon as number) : null;
+  if (!hasTrailing) out.trailingSpend = null;
+  out.ngtEarnings = ngt;
   out.spend = hasSpend ? spend : null;
   out.metaLeads = hasMeta ? metaLeads : null;
   out.matchRate = hasMeta && metaLeads > 0 ? out.leads / metaLeads : null;
@@ -182,7 +212,8 @@ export function sumRows(rows: readonly AdTableRow[], key: string, name: string):
   out.cpw = hasSpend && spend > 0 && out.won > 0 ? spend / out.won : null;
   out.revenue = hasRevenue ? revenue : null;
   out.roas = hasRevenue && hasSpend && spend > 0 ? revenue / spend : null;
-  out.confidence = out.submissions >= 10 && out.won >= 5 ? "ok" : "low";
+  // Confidence follows the trailing window when the rows carry one (decision #116), else the range.
+  out.confidence = hasTrailing ? ((out.trailingSubmissions ?? 0) >= 10 && (out.trailingWon ?? 0) >= 5 ? "ok" : "low") : out.submissions >= 10 && out.won >= 5 ? "ok" : "low";
   out.known = true;
   return out;
 }

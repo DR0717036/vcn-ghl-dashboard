@@ -7,6 +7,7 @@
 // the same ad is checked against the running server in tests/reconcile.test.mjs.
 
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
 import { pathToFileURL } from "node:url";
@@ -155,5 +156,57 @@ describe("cohorts, ages, small tests, fatigue, names", () => {
     assert.equal(rules.perThousand(3, 0), null);
     assert.equal(rules.pctChange(70, 100), -30);
     assert.equal(rules.pctChange(70, 0), null);
+  });
+});
+
+describe("thresholds per lead type, capped; trailing confidence (decision #116)", () => {
+  const biz = JSON.parse(fs.readFileSync(path.join(ROOT, "config/marketing-business.json"), "utf8"));
+  const caps = { veteran: biz.enrollmentValue.veteran - biz.economics.repCommissionPerWon, army: biz.enrollmentValue.army - biz.economics.repCommissionPerWon };
+  test("the caps are the revenue per won minus the rep commission: $1,250 Veteran, $910 Army", () => {
+    assert.equal(caps.veteran, 1250);
+    assert.equal(caps.army, 910);
+  });
+  test("a provisional cost per won above the cap is brought down to it and marked; one under it keeps its value", () => {
+    const prov = rules.effectiveThreshold(null, [1000, 1400, 2000], 1.5); // median 1400 × 1.5 = 2100
+    const capped = rules.capThreshold(prov, caps.veteran);
+    assert.equal(capped.value, 1250);
+    assert.equal(capped.capped, true);
+    assert.equal(capped.uncapped, 2100);
+    assert.equal(capped.source, "provisional");
+    assert.equal(capped.sample, 3);
+    const under = rules.capThreshold(rules.effectiveThreshold(null, [400, 500, 600], 1.5), caps.army); // 750
+    assert.equal(under.value, 750);
+    assert.ok(!under.capped);
+    assert.equal(under.cap, 910);
+  });
+  test("a target the admin set is never capped; no threshold stays none", () => {
+    const t = rules.capThreshold(rules.effectiveThreshold(3000, [100], 1.5), caps.veteran);
+    assert.equal(t.value, 3000);
+    assert.equal(t.source, "target");
+    assert.ok(!t.capped);
+    assert.equal(rules.capThreshold({ value: null, source: "none", sample: 0 }, caps.veteran).value, null);
+    assert.equal(rules.capThreshold(rules.effectiveThreshold(null, [5000], 1.5), null).value, 7500, "no cap given = unchanged");
+  });
+  test("confidence is judged on the trailing window's submissions and wons: 10+ and 5+", () => {
+    assert.equal(rules.confidenceOf(9, 5), "low");
+    assert.equal(rules.confidenceOf(10, 4), "low");
+    assert.equal(rules.confidenceOf(10, 5), "ok");
+    assert.equal(rules.confidenceOf(30, 6, { minSubmissions: 10, minWon: 5 }), "ok");
+    // The rows carry the trailing figures; the sum helper judges the total on them when present.
+    const r = { ...rowsMod.emptyRow("ad:1", "ad", "A"), spend: 100, submissions: 1, won: 0, trailingSpend: 900, trailingSubmissions: 12, trailingWon: 6, trailingWonArmy: 2, trailingWonVeteran: 4 };
+    const t = rowsMod.sumRows([r, { ...r, key: "ad:2" }], "t", "T");
+    assert.equal(t.trailingSubmissions, 24);
+    assert.equal(t.trailingWon, 12);
+    assert.equal(t.confidence, "ok");
+    assert.equal(t.cpwTrailing, 1800 / 12);
+    const noTrail = rowsMod.sumRows([{ ...rowsMod.emptyRow("ad:3", "ad", "C"), submissions: 11, won: 6 }], "t", "T");
+    assert.equal(noTrail.confidence, "ok", "without trailing figures the range decides");
+    assert.equal(noTrail.trailingSpend, null);
+  });
+  test("majority type: the type most leads belong to; a tie or no lead is null", () => {
+    assert.equal(rules.majorityType({ army: 3, veteran: 1 }), "army");
+    assert.equal(rules.majorityType({ army: 1, veteran: 3 }), "veteran");
+    assert.equal(rules.majorityType({ army: 2, veteran: 2 }), null);
+    assert.equal(rules.majorityType({ army: 0, veteran: 0 }), null);
   });
 });

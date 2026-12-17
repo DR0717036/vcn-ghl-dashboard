@@ -41,6 +41,12 @@ export interface CmoCard {
   priorTotal: SideNums;
   /** How the card's leads were attributed (decision #111). */
   leadsAttributed?: { byAdId: number; byAdsetOrCampaignIdOnly: number; placedBySourceFormOrTag: number; total: number };
+  /** Decision #116: the spend rule's figures — tracking-gap spend assigned to the account's no-id leads, and spend shared by lead count (the fallback). */
+  spendRule?: { rule: string; gapSpendAssignedToNoIdLeads: number; gapAds: number; fallbackLeadShareSpend: number };
+  /** The trailing window (the headline cost per won): spend, won and cost per won by side. */
+  trailing?: { window: string; spend: number; won: number; cpw: { army: number | null; veteran: number | null; total: number | null } };
+  /** The funder's return on the card: Veteran won × its earnings per Veteran won, and that over the card's spend. */
+  ngtReturn?: { earnings: number | null; roas: number | null };
 }
 
 export interface CmoAdRow {
@@ -76,8 +82,19 @@ export interface CmoAdRow {
   roas: number | null;
   /** "low" under the confidence rule (few submissions or wons). */
   confidence?: "low" | "ok";
-  /** Cost per submission against the account's threshold: "under", "over", or null. */
+  /** Cost per submission against the cost-per-submission threshold: "under", "over", or null. */
   vsThreshold?: "under" | "over" | null;
+  /** Decision #116: the headline cost per won = the ad's spend ÷ wons over the trailing window (cpwTrailing); cpw is the range's (wons landed in range). */
+  cpwTrailing?: number | null;
+  trailingSubmissions?: number;
+  trailingWon?: number;
+  /** The lead type most of the ad's leads belong to, the cost-per-won threshold for it, and the trailing cost per won against that threshold ("best" needs "under"). */
+  majorityType?: "army" | "veteran" | null;
+  cpwThreshold?: number | null;
+  vsCpwThreshold?: "under" | "over" | null;
+  /** The funder's earnings from the ad: Veteran won × its earnings per Veteran won. */
+  ngtEarnings?: number | null;
+  budgetOwner?: "adset" | "campaign" | null;
   best: number | null;
   flagged: string | null;
 }
@@ -109,6 +126,8 @@ export interface CmoFatigueRow extends CmoAdRow {
 export interface CmoRepRow {
   rep: string;
   role: string;
+  /** Contacts created in the range assigned to the rep in GHL (decision #116). */
+  leads?: number;
   submissions: number;
   won: number;
   lost: number;
@@ -127,7 +146,12 @@ export interface CmoLiveInput {
   economics?: { repCommissionPerWon: number; vcnPerWon: { army: number; veteran: number }; funderEarnsPerVeteranWon: number | null };
   attribution?: { completeFrom: string | null; note: string; typeRule: string };
   thresholds?: unknown;
-  targets?: { set: { cps: number | null; cpwVeteran: number | null; cpwArmy: number | null; updatedAt: string | null }; perAccount: Record<string, unknown>[] };
+  /** The thresholds in force (decision #116: one set for every account; cost per won per lead type, provisional ones capped). */
+  targets?: { set: { cps: number | null; cpwVeteran: number | null; cpwArmy: number | null; updatedAt: string | null }; inForce: Record<string, unknown> };
+  /** Median days from lead created to won for the wons landed in the range, by type. */
+  daysToWon?: { army: number | null; veteran: number | null; all: number | null; sample: { army: number; veteran: number; all: number } };
+  /** Leads by the rep assigned to them in GHL and the ad they came from (top rows by leads), with appointments, submissions and wons to date. */
+  repByAd?: { of: number; note: string; rows: { rep: string; ad: string; account: string | null; leads: number; army: number; veteran: number; unknown: number; appointments: number; held: number; submissions: number; won: number; lost: number }[] };
   cards: CmoCard[];
   outsideTheCards: { leads: number; submissions: number; won: number; lost: number; note: string };
   /** Leads without a usable Meta id in the range, by the rule that placed them on an account (none = Unplaced). */
@@ -153,6 +177,8 @@ export interface CmoLiveInput {
     earnsPerVeteranWon?: number | null;
     earnings?: number | null;
     earningsRoas?: number | null;
+    /** Veterans that came from Army-targeted ads (ads whose leads since the funder's first day are mostly Army). */
+    vetFromArmyAds?: { ads: number; leads: number; submissions: number; won: number };
     months: { month: string; partial: boolean; spend: number; veteranSpend: number; veteranLeads: number; veteranSubmissions: number; veteranWon: number; costPerVeteranWon: number | null; earnings?: number | null; earningsRoas?: number | null; vcnVeteranRevenue?: number; notEarning: number }[];
   };
   reps: CmoRepRow[];
@@ -179,6 +205,9 @@ function roundSide(s: SideNums): SideNums {
 function roundAd<T extends CmoAdRow>(a: T): T {
   const out: T = { ...a, spend: r2(a.spend)!, cps: r2(a.cps), cpw: r2(a.cpw), revenue: r2(a.revenue), roas: r2(a.roas) };
   if (a.matchRate !== undefined) out.matchRate = r2(a.matchRate);
+  if (a.cpwTrailing !== undefined) out.cpwTrailing = r2(a.cpwTrailing);
+  if (a.cpwThreshold !== undefined) out.cpwThreshold = r2(a.cpwThreshold);
+  if (a.ngtEarnings !== undefined) out.ngtEarnings = r2(a.ngtEarnings);
   const c = out as unknown as Partial<CmoCohortRow & CmoFatigueRow>;
   if (c.cpsCohort !== undefined) c.cpsCohort = r2(c.cpsCohort);
   if (c.cpwCohort !== undefined) c.cpwCohort = r2(c.cpwCohort);
@@ -226,7 +255,9 @@ export function buildCmoContext(input: CmoLiveInput, cap: number = CMO_CONTEXT_C
     thresholds: input.thresholds ?? null,
     targets: input.targets ?? null,
     funnelDefinitions: input.funnelDefinitions,
-    accountCards: input.cards.map((c) => ({ account: c.account, adsWithSpend: c.adsWithSpend, army: roundSide(c.army), veteran: roundSide(c.veteran), unattributed: roundSide(c.unattributed), total: roundSide(c.total), priorPeriodTotal: roundSide(c.priorTotal) })),
+    accountCards: input.cards.map((c) => ({ account: c.account, adsWithSpend: c.adsWithSpend, spendRule: c.spendRule ?? null, army: roundSide(c.army), veteran: roundSide(c.veteran), unattributed: roundSide(c.unattributed), unattributedSplit: c.unattributedSplit ?? null, total: roundSide(c.total), priorPeriodTotal: roundSide(c.priorTotal), trailing: c.trailing ? { ...c.trailing, spend: r2(c.trailing.spend), cpw: { army: r2(c.trailing.cpw.army), veteran: r2(c.trailing.cpw.veteran), total: r2(c.trailing.cpw.total) } } : null, ngtReturn: c.ngtReturn ? { earnings: r2(c.ngtReturn.earnings), roas: r2(c.ngtReturn.roas) } : null, leadsAttributed: c.leadsAttributed ?? null })),
+    daysToWon: input.daysToWon ?? null,
+    repByAd: input.repByAd ?? null,
     outsideTheCards: input.outsideTheCards,
     placement: input.placement ?? null,
     leadTypesInRange: input.leadTypesInRange,
@@ -316,10 +347,13 @@ How you speak:
 - Dates and the date range come from the data; "this month" means the range's month. Money is US dollars.
 - Keep the Army / Veteran distinction in view: VCN earns on both, the funder NGT earns only on Veteran results, and "unattributed" spend is spend whose leads are of unknown type or ads with no GHL lead (the data gives the two parts).
 - Two lead populations: the account cards and NGT count every lead (ad-id attributed plus leads placed on an account by source, form name or tag; each card says how many of each), while the per-ad tables, cohort, fatigue and match rate count ad-id attributed leads only. Say which you are reading from, and do not treat the gap between them as lost leads: it is the leads that arrived without an AD ID. A lead's type is the pipeline of its most recently updated opportunity, tags only when it has none; the data applies that rule everywhere.
-- Confidence: every ad row carries confidence "low" or "ok" (the rule is in thresholds.confidence). Whenever you recommend scaling, holding or cutting an ad, state its confidence, and treat low-confidence costs as weak evidence that needs more submissions or wons before acting on them.
+- Confidence: every ad row carries confidence "low" or "ok", judged on the trailing window's submissions and wons (trailingSubmissions, trailingWon; the rule is in thresholds.confidence), not the range's. Whenever you recommend scaling, holding or cutting an ad, state its confidence, and treat low-confidence costs as weak evidence that needs more submissions or wons before acting on them.
 - Tracking gaps: an ad with trackingGap true has GHL leads under the cutoff share of Meta's lead count, so its outcome figures understate reality and the dashboard gives it no verdict. Hold it, say the gap is why, and ask for the tracking to be fixed; never cut or scale it on its outcome numbers.
 - Attribution: per-ad figures are complete only from the date in attribution.completeFrom (earlier leads came through Zapier or manual upload without ad ids). Say so when a range reaches back before it, and lean on the account cards and the funnel for those days.
-- Targets: judge cost per submission and cost per won against the threshold in force per account (targets.perAccount): the admin's target when set, else a provisional threshold (trailing median × factor), which you must call provisional. When asked to propose targets, work from the economics in the data (what NGT earns per Veteran won, what VCN earns per won by type, the rep commission per won, the current submission → won rates) and show the arithmetic.
+- Targets: judge cost per submission against targets.inForce.cps and cost per won against targets.inForce.cpwVeteran or cpwArmy by the ad's majority lead type — one set for every account (decision #116): the admin's target when set, else a provisional threshold (trailing median × factor), which you must call provisional, and a provisional cost per won is capped at the revenue per won minus the rep commission (targets.inForce.caps). When asked to propose targets, work from the economics in the data (what NGT earns per Veteran won, what VCN earns per won by type, the rep commission per won, the current submission → won rates), show the arithmetic, and tell the admin to enter the figures under Settings › Marketing targets.
+- Headline cost per won is the trailing window's (cpwTrailing on every ad row, trailing.cpw on every card: spend ÷ wons over the trailing days ending today); the range's cost per won (cpw) counts only the wons landed in the range and lags spend. Rank ads by cpwTrailing, say which window you read, and when you quote a range cost per won call it "wons landed in range".
+- The funder's return per ad: ngtEarnings on an ad row = its Veteran wons × what NGT earns per Veteran won; ngtReturn on a card is the same over the account. Use them when you weigh an ad for NGT.
+- Reps: reps[] carries leads (contacts assigned to the rep in GHL), submissions, won and lost; repByAd lists leads by rep and ad with appointments, submissions and wons to date, so a bad ad can be told from slow follow-up. daysToWon is the median days from lead created to won by type.
 - Cohorts and fatigue: use the cohort view for what a range's leads produced to date (and say "still maturing" when it is), and the fatigue view (frequency, CTR against the prior window, cost per submission in each) before recommending more budget on an ad.
 
 When you need facts you don't have (pricing details, offer changes, capacity, budget ceilings, what the owner already tried), ask the admin: at most 3 questions at a time, at the END of your answer, under a heading exactly "## Questions for you", one question per line, each line starting with "Q: ". The admin can save answers to your memory (the Business Q&A below), so ask only what matters and do not repeat a question already answered there.
@@ -359,7 +393,7 @@ export const CMO_PROMPTS: CmoPrompt[] = [
     key: "scale",
     label: "How to scale",
     prompt:
-      "Tell me how to scale: which ads or ad sets to increase, hold, or cut, with a budget suggestion for each and the reasoning. Rules: hold any ad with a tracking gap and say the gap is why; state the confidence (low or ok) of every ad you name and treat low confidence as a reason to wait or test small; always state the cost per won and ROAS you are working from, against the account's threshold (target or provisional); size every increase in steps (for example +20% to +30% per step, a few days between steps, with the number you would watch and the level at which you would stop or roll back), never a jump to a final budget; check the fatigue view before adding budget to an ad. Keep the funder in view: Veteran results earn for NGT, Army results earn for VCN only.",
+      "Tell me how to scale: which ads or ad sets to increase, hold, or cut, with a budget suggestion for each and the reasoning. Rules: hold any ad with a tracking gap and say the gap is why; state the confidence (low or ok) of every ad you name and treat low confidence as a reason to wait or test small; always state the cost per won and ROAS you are working from, against the account's threshold (target or provisional); size every increase in steps (for example +20% to +30% per step, a few days between steps, with the number you would watch and the level at which you would stop or roll back), never a jump to a final budget; rank candidates by their trailing cost per won (cpwTrailing, against the cost-per-won threshold for the ad's majority type) and name the trailing window, using the range's cost per won only as a secondary read; check the fatigue view before adding budget to an ad. Keep the funder in view: Veteran results earn for NGT, Army results earn for VCN only.",
   },
   {
     key: "targets",

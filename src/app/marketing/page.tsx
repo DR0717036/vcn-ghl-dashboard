@@ -99,10 +99,10 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pr
   const lowCount = table.rows.filter((r) => r.confidence === "low").length;
   const enrollTotalWon = table.enrollments.reduce((s, r) => s + r.won, 0);
   const attributionNote = table.attributionNote;
-  const confidenceNote = `Confidence: "low" under ${n(table.confidenceRule.minSubmissions)} submissions or under ${n(table.confidenceRule.minWon)} won; treat low-confidence costs as weak evidence.`;
+  const confidenceNote = `Confidence: "low" under ${n(table.confidenceRule.minSubmissions)} submissions or under ${n(table.confidenceRule.minWon)} won over the trailing ${n(table.trailingDays)}-day window (${table.trailingText}), not the range; treat low-confidence costs as weak evidence. Cost / won (trailing) = the object's spend ÷ its wons over that window and is the headline cost per won; Cost / won (range) counts the wons landed in the range.`;
   const matchNote = `Meta leads = Meta's own lead count for the ad; GHL leads = contacts carrying its AD ID; match = GHL ÷ Meta. Under ${Math.round(table.trackingGapBelow * 100)}% the row carries a "tracking gap" badge and no flagged / best verdict: its leads are not reaching GHL with their ids, so its outcome figures understate reality.`;
   const idOnly = "Ad-id attributed leads only: these rows count the contacts carrying an AD ID (the account cards above also include leads placed on an account by source, form name or tag, so they carry more leads than the tables).";
-  const smallNote = `Rows under ${usd(table.smallTestSpend)} of their own spend collapse into one "small tests" row (expandable). Where several ads share a name, the last 4 of the ad id follows the name. Budgets show only on the row of the level that owns them.`;
+  const smallNote = `Rows under ${usd(table.smallTestSpend)} of their own spend collapse into one "small tests" row (expandable). Where several ads share a name, the shortest tail of the ad id that tells them apart follows the name. Budgets belong to the ad set, or to the campaign when it holds the budget (CBO): an ad row shows its owner's budget marked "ad set" or "campaign", and the ad set / campaign groupings show it on the owning row.`;
 
   // Trend: spend (left axis) and submissions (right axis) by week, the configured number of weeks ending with the range's last week.
   const trendSeries = [
@@ -208,25 +208,12 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pr
         <div className="band-inner">
           <BandHeading s={MKT_SECTIONS.split} />
           <ExportBar rangeKey={key} from={from} to={to} months={ngt.months} funderName={ngt.name} />
-          <div className="callout callout-info mkt-thresholds" data-mkt-thresholds={targetsSet ? "target" : "provisional"}>
-            <b>Thresholds in force{targetsSet ? "" : " (provisional)"}.</b> Cost per submission:{" "}
-            {th.accounts.map((a, i) => (
-              <span key={a.masked}>
-                {i > 0 ? " · " : ""}
-                {a.label} <b>{thresholdText(a.cps)}</b>
-              </span>
-            ))}
-            {th.accounts.length === 0 ? "no ad account in the cache yet" : ""}. Cost per won (Veteran / Army):{" "}
-            {th.accounts.map((a, i) => (
-              <span key={a.masked}>
-                {i > 0 ? " · " : ""}
-                {a.label} <b>{thresholdText(a.cpwVeteran)}</b> / <b>{thresholdText(a.cpwArmy)}</b>
-              </span>
-            ))}
-            . {targetsSet ? "Set" : "No target set yet, so every threshold is provisional: the median of the account's per-ad cost over the trailing " + n(th.trailingDays) + " days × " + th.factor + ". Set targets"}{" "}
-            under <a href="/settings?tab=targets">Settings › Marketing targets</a>; the Ask AI page&apos;s CMO can propose them. The flag and the &quot;best&quot; badges below use these, not the account average.
+          <div className="callout callout-info mkt-thresholds" data-mkt-thresholds={targetsSet ? "target" : "provisional"} data-mkt-th-cps={th.cps.value === null ? "" : th.cps.value.toFixed(2)} data-mkt-th-cpw-vet={th.cpwVeteran.value === null ? "" : th.cpwVeteran.value.toFixed(2)} data-mkt-th-cpw-army={th.cpwArmy.value === null ? "" : th.cpwArmy.value.toFixed(2)}>
+            <b>Thresholds in force{targetsSet ? "" : " (provisional)"}, one set for every ad account.</b> Cost per submission <b>{thresholdText(th.cps)}</b> · cost per won, Veteran <b>{thresholdText(th.cpwVeteran)}</b> · cost per won, Army <b>{thresholdText(th.cpwArmy)}</b>.{" "}
+            {targetsSet ? "Set" : `No target set yet, so every threshold is provisional: the median of every account's per-ad cost over the trailing ${n(th.trailingDays)} days (${th.windowText}) × ${th.factor}, and a cost-per-won threshold is capped at the revenue per won minus the ${usd(biz.economics.repCommissionPerWon)} rep commission (${usd(th.caps.veteran)} Veteran, ${usd(th.caps.army)} Army). Set targets`}{" "}
+            under <a href="/settings?tab=targets">Settings › Marketing targets</a>; the Ask AI page&apos;s CMO can propose them. The flag below uses the cost-per-submission threshold; the &quot;best&quot; badges rank active ads by trailing cost per won against the cost-per-won threshold for the ad&apos;s majority lead type.
           </div>
-          <SplitCards data={cards} typeRule={LEAD_TYPE_RULE_TEXT} />
+          <SplitCards data={cards} typeRule={LEAD_TYPE_RULE_TEXT} funderName={ngt.name} />
           <div className="stat kpi reveal mkt-tables-card mkt-adtable" data-kpi="mkt-active">
             <div className="kpi-head">
               <div className="kpi-head-row">
@@ -234,7 +221,7 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pr
                 <span className={`pill ${flaggedCount ? "pill-warn" : "pill-ok"}`}>{n(flaggedCount)} flagged</span>
               </div>
               <div className="kpi-sub note">
-                Only ads Meta reports as ACTIVE · ad-id attributed leads only · the same columns as By ad and Enrollments by ad, cheapest submission first · the three best (at or under the account&apos;s threshold) badged, spend past {biz.thresholds.flagSpendMultiple}× the threshold without a submission flagged, tracking gaps badged and left unjudged
+                Only ads Meta reports as ACTIVE · ad-id attributed leads only · the same columns as By ad and Enrollments by ad, cheapest trailing cost per won first · the three best (cheapest trailing cost per won at or under the cost-per-won threshold for the ad&apos;s majority lead type) badged, spend past {biz.thresholds.flagSpendMultiple}× the cost-per-submission threshold with no submission flagged · tracking-gap rows carry no verdict
               </div>
             </div>
             <AdTable
@@ -377,12 +364,13 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pr
               rows={cohort.rows}
               rangeLabel={range.label}
               hookPrefix="cohort"
-              hooks={{ "data-mkt-cohort-maturing": cohort.maturing ? 1 : 0, "data-mkt-cohort-subs-todate": cohort.totals.submissions, "data-mkt-cohort-won-todate": cohort.totals.won }}
+              hooks={{ "data-mkt-cohort-maturing": cohort.maturing ? 1 : 0, "data-mkt-cohort-subs-todate": cohort.totals.submissions, "data-mkt-cohort-won-todate": cohort.totals.won, "data-mkt-cohort-days-won-army": cohort.daysToWon.army ?? "", "data-mkt-cohort-days-won-vet": cohort.daysToWon.veteran ?? "" }}
               smallTestSpend={table.smallTestSpend}
               emptyText="No ad has a lead in the range."
               notes={[
                 `A cohort is "still maturing" while its range ended under ${n(cohort.maturingDays)} days ago: its submissions and wons to date will still rise, so its costs are upper bounds. The range's own Submissions / Won columns count events inside the range; the cohort columns follow the same leads to today.`,
                 `Trailing cost per won = the ad's spend over ${cohort.trailingText} ÷ its wons in that window, for a steadier read than one period. Submissions per $1,000 is shown for ads under ${n(cohort.newAdDays)} days old, where cost per won is not yet meaningful.`,
+                `Median days from lead created to won, for this cohort's wons to date: Army ${cohort.daysToWon.army === null ? "—" : n(cohort.daysToWon.army)}${cohort.daysToWon.sample.army ? ` (${n(cohort.daysToWon.sample.army)} won)` : ""} · Veteran ${cohort.daysToWon.veteran === null ? "—" : n(cohort.daysToWon.veteran)}${cohort.daysToWon.sample.veteran ? ` (${n(cohort.daysToWon.sample.veteran)} won)` : ""} · all ${cohort.daysToWon.all === null ? "—" : n(cohort.daysToWon.all)}.`,
                 attributionNote,
                 confidenceNote,
               ]}

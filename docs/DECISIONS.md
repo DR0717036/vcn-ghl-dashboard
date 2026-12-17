@@ -2346,3 +2346,120 @@ the build brief. Newest at the bottom. Each entry has the date it was decided.
     done frame, nothing saved; rep 404 and visitor 401 before any stream).
     Measured locally: a short real question streamed 23 text frames and
     completed normally.
+
+116. **Marketing: spend by ad, trailing cost per won as the headline,
+    thresholds per lead type with a cap, NGT per ad, budgets, lead forms
+    (owner request 2026-12-17, the second CMO audit's follow-ups).**
+    Spend split (src/lib/marketing/split.ts `accountSplitByAd`): an ad's
+    spend goes to the types of its own ad-id attributed GHL leads; a
+    tracking-gap ad (Meta reports leads, GHL id-leads under the cutoff
+    share) has its spend assigned to the account's no-id leads — the leads
+    placed by source / form / tag plus the contacts known only to an ad set
+    or campaign — by those leads' type shares, in proportion to each gap
+    ad's Meta lead count (at the account level that is one pool, so the
+    shares come out the same); an ad with spend and no Meta lead and no GHL
+    lead stays unattributed, and so does the unknown-type leads' share.
+    Lead-count share over every lead (the old rule, `accountSplit`) is used
+    only when an account has no-id leads but no tracking-gap ad. The cards
+    say "spend by ad; tracking-gap spend assigned to no-id leads" and show
+    the gap-assigned amount (and the fallback amount when that rule ran);
+    SplitTotals carries gapSpend, gapAds and fallbackSpend. Measured this
+    month (Dec 1–17): Cyber Careers Network page $3,889.61 = Army $1,481.29
+    / Veteran $2,388.71 / unattributed $19.61 (gap-assigned $1,698.46);
+    Mission Cyber $9,488.86 = Army $3,020.60 / Veteran $6,468.26 (gap
+    $3,128.22); VCN page $0; all accounts $13,378.47 = Army $4,501.89 /
+    Veteran $8,856.97 / unattributed $19.61, gap-assigned $4,826.68, no
+    fallback anywhere. Under the lead-count rule (read off the live site
+    minutes earlier, same data) the same month was Army $7,649.78 /
+    Veteran $5,160.06 / unattributed $573.84, so about $3,150 moved from
+    Army to Veteran and the unattributed spend fell to $20: the
+    id-attributed leads of the ads that carry most of the spend are mostly
+    Veteran, while the Army leads arrive largely without ids and now
+    receive only the tracking-gap ads' spend, where before every lead on
+    the account shared every ad's spend. Caveat for the owner: if an id
+    ad's Army leads reached GHL without their ids (Zapier, manual upload),
+    that ad's spend is now credited by the leads that did carry ids, which
+    leans Veteran; the per-ad attribution has been complete since Dec 16,
+    so this fades as the month fills.
+    Headline cost per won = trailing window (thresholds.trailingDays = 90,
+    ending today): `trailingOutcomes` runs `adOutcomes` once per hierarchy
+    and the ad table, cards, cohort, fatigue and thresholds all read it. Ad
+    rows carry trailingSpend / trailingSubmissions / trailingWon (by type)
+    and cpwTrailing, shown first; the range's cost per won stays, labelled
+    "wons landed in range". Every card's headline tile and first cost row is
+    the trailing cost per won (no prior-period delta: a trailing window has
+    none). Median days from lead created to won by type (`daysToWonOf`) sits
+    on the All accounts card and in the cohort view (Dec: Army 24.2, Veteran
+    37, all 31.7 days).
+    Confidence and "best" read the trailing window: low under 10
+    submissions or 5 wons over the trailing 90 days; Active ads sort by
+    trailing cost per won, cheapest first; best = the three cheapest at or
+    under the cost-per-won threshold for the ad's majority lead type
+    (`majorityType`, ties = none), never a tracking-gap row.
+    Thresholds (`thresholdSet`): one set for every ad account, not per
+    account: cost per submission, cost per won Veteran, cost per won Army. A
+    target set under Settings › Marketing targets wins; otherwise the
+    provisional value is the median of every account's per-ad cost over the
+    trailing window × 1.5, and a provisional cost per won is capped at the
+    revenue per won minus the $250 rep commission ($1,250 Veteran, $910
+    Army; `capThreshold`, marked "capped" with the uncapped figure in the
+    text). Today: cost per submission $359 provisional (16 ads), Veteran
+    $739 provisional (10 ads, under the cap), Army $910 capped (median ×
+    factor would be $1,330, 2 ads). Settings › Marketing targets shows the
+    three with their medians, samples and caps.
+    NGT per ad: ngtEarnings = Veteran won × funder.earnsPerWon.veteran on
+    every ad / ad set / campaign row ("NGT earned" column); the cards carry
+    "NGT earned" and "NGT ROAS" rows (earned ÷ the card's spend). The NGT
+    card adds "Veterans from Army-targeted ads: N leads, N submissions, N
+    wons" over the ads whose leads since the funder's first day are mostly
+    Army (Dec 17: 25 leads, 0, 0).
+    Budgets: the data was there (121 ad sets and 43 campaigns with a daily
+    budget), the ad rows just never read it. An ad row now shows its
+    owner's budget marked "ad set" or "campaign"; the ad set / campaign
+    groupings show it on the owning row (budgetOwner on the row).
+    Rep by ad: the lead's rep is the contact's assigned user in GHL, else
+    the owner of its live opportunity, else "Unassigned" (it was
+    opportunity-owner first). The page already showed leads here; the CMO
+    audit saw none because its context carried the rep funnel without
+    leads and no rep-by-ad rows — both added (reps[].leads, repByAd top 50
+    rows, daysToWon, targets.inForce, per-ad cpwTrailing / cpwThreshold /
+    ngtEarnings / budgetOwner, cards' spendRule / trailing / ngtReturn,
+    ngt.vetFromArmyAds), with the definitions and the "How to scale" rule:
+    rank by trailing cost per won, name the window, hold tracking-gap ads,
+    state confidence, size increases in steps.
+    Lead forms (item 8): the ads are read with
+    creative{object_story_spec,asset_feed_spec}; the call to action's
+    lead_gen_form_id, type and page id are stored on meta_ads
+    (lead_form_id, cta_type, page_id). The sync then reads each new form
+    once a week (GET /{form_id}?fields=id,name,status,locale, at most 25 per
+    run) into meta_lead_forms and keeps Meta's answer. With this token
+    (ads_read + public_profile only) Meta answers error 100 "missing
+    permissions" for every form, so the names are unreadable; Settings ›
+    Mapping › "Lead forms behind the live ads" lists every live ad with its
+    form id (masked, last 5 digits), the call to action and the reason. The
+    18 LG Test | CA ads (10 ACTIVE "Test 1–6", 8 paused by ad set) all point
+    at one form, …00416, on the Cyber Careers Network page; across the
+    three accounts 247 of 252 ads carry a form id, 9 distinct forms. Reading
+    a form's name would need a token with pages_show_list / leadgen access
+    to that page — a decision for the owner, not taken here.
+    Emails: the thresholds line reads the single set (cost per submission,
+    cost per won Veteran / Army, capped where it is) and the top-3 table
+    gains "Cost / won (trailing 90d)". PDFs: the account cards gain the
+    trailing cost per won row and the NGT rows; the badge legend reads the
+    new rule.
+    Reconcile (src/lib/reconcile.ts, tests/reconcile.test.mjs): the page's
+    card hooks gain gap-spend, fallback-spend, trailing spend / won, NGT
+    earned and the days-to-won figures; the function checks that gap and
+    fallback spend never exceed the attributed spend, never both occur on
+    one card, gap spend needs no-id leads, cards' gap / trailing figures sum
+    to the All card, the All card's trailing spend equals the ad rows',
+    NGT earned = Veteran won × earnings per won on every row and card, the
+    best badges follow the trailing order and sit at or under the type's
+    threshold, confidence follows the trailing rule, every ad row with a
+    budget names its owner, provisional cost-per-won thresholds never
+    exceed their caps and the caps are revenue minus commission.
+    Tests: tests/marketing-split.test.mjs (id ads, tracking-gap ads,
+    no-Meta-lead ads, the fallback, gap ads without no-id leads, isGapAd,
+    roll-ups), tests/marketing-rules.test.mjs (caps $1,250 / $910, capped
+    vs under, targets never capped, trailing confidence through sumRows,
+    majorityType), tests/cmo.test.mjs (targets.inForce fixture).

@@ -44,7 +44,7 @@ export async function GET(req: Request): Promise<NextResponse> {
     active: table.active,
     enrollments: table.enrollments,
     wonElsewhere: table.wonElsewhere,
-    thresholds: table.thresholds.accounts.map((a) => ({ account: a.label, cps: thresholdText(a.cps) })),
+    thresholds: [{ account: "every ad account", cps: thresholdText(table.thresholds.cps), cpwVeteran: thresholdText(table.thresholds.cpwVeteran), cpwArmy: thresholdText(table.thresholds.cpwArmy) }],
     attributionNote: table.attributionNote,
     typeRule: LEAD_TYPE_RULE_TEXT,
     ngt: ngtData(now, cfg, biz, h),

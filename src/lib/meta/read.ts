@@ -37,6 +37,12 @@ export interface MetaAdset {
   updated_time?: string;
 }
 
+/** A creative's call to action; a lead ad's carries the lead form id. */
+export interface MetaCallToAction {
+  type?: string;
+  value?: { lead_gen_form_id?: string; link?: string };
+}
+
 export interface MetaCreative {
   id?: string;
   name?: string;
@@ -44,6 +50,25 @@ export interface MetaCreative {
   image_url?: string;
   title?: string;
   body?: string;
+  /** The story the ad is built from: the page and, for a link or video ad, its call to action (decision #116: the lead form behind the ad). */
+  object_story_spec?: { page_id?: string; link_data?: { call_to_action?: MetaCallToAction }; video_data?: { call_to_action?: MetaCallToAction } };
+  /** Dynamic creatives carry their calls to action here. */
+  asset_feed_spec?: { call_to_actions?: MetaCallToAction[] };
+}
+
+/** The lead form behind an ad's creative, as far as the creative says: the form id, the call-to-action type and the page. */
+export function leadFormOf(creative: MetaCreative | undefined): { formId: string | null; ctaType: string | null; pageId: string | null } {
+  const spec = creative?.object_story_spec;
+  const cta = spec?.link_data?.call_to_action ?? spec?.video_data?.call_to_action ?? creative?.asset_feed_spec?.call_to_actions?.[0];
+  return { formId: cta?.value?.lead_gen_form_id ?? null, ctaType: cta?.type ?? null, pageId: spec?.page_id ?? null };
+}
+
+/** A lead form as Meta reports it (GET /{form_id}); reading one needs a page-level permission the ads token may lack. */
+export interface MetaLeadForm {
+  id: string;
+  name?: string;
+  status?: string;
+  locale?: string;
 }
 
 export interface MetaAd {
@@ -111,13 +136,18 @@ export function listAdsets(actId: string, after?: string, withStatusFilter = tru
 
 export function listAds(actId: string, after?: string, withStatusFilter = true): Promise<MetaResult<Page<MetaAd>>> {
   return metaGet<Page<MetaAd>>(`${actId}/ads`, {
-    fields: "id,name,campaign_id,adset_id,status,effective_status,created_time,updated_time,creative{id,name,thumbnail_url,image_url,title,body}",
+    fields: "id,name,campaign_id,adset_id,status,effective_status,created_time,updated_time,creative{id,name,thumbnail_url,image_url,title,body,object_story_spec,asset_feed_spec}",
     thumbnail_width: 256,
     thumbnail_height: 256,
     effective_status: withStatusFilter ? ENTITY_STATUSES : undefined,
     limit: PAGE_LIMIT,
     after,
   });
+}
+
+/** One lead form by id (read-only). With the ads token alone Meta answers error 100 ("does not exist, cannot be loaded due to missing permissions"): the form name is then unavailable and the sync records why. */
+export function getLeadForm(formId: string): Promise<MetaResult<MetaLeadForm>> {
+  return metaGet<MetaLeadForm>(formId, { fields: "id,name,status,locale" });
 }
 
 const LEVEL_FIELDS: Record<InsightLevel, string> = {

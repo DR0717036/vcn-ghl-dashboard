@@ -45,6 +45,7 @@ type ColId =
   | "cpw"
   | "revenue"
   | "roas"
+  | "ngt"
   | "cohortSubs"
   | "cohortWon"
   | "cohortCps"
@@ -88,7 +89,11 @@ const rate = (a: number, b: number) => (b > 0 ? a / b : null);
 function Badges({ r, preset }: { r: AdTableRow; preset: AdTablePreset }) {
   return (
     <>
-      {r.best ? <span className="pill pill-ok mkt-badge">best #{r.best}</span> : null}
+      {r.best ? (
+        <span className="pill pill-ok mkt-badge" title="One of the three cheapest trailing costs per won among active ads, at or under the cost-per-won threshold for the ad's majority lead type, no tracking gap">
+          best #{r.best}
+        </span>
+      ) : null}
       {r.flagged ? (
         <span className="pill pill-warn mkt-badge" title={r.flagReason ?? undefined}>
           spend, no submission
@@ -100,7 +105,7 @@ function Badges({ r, preset }: { r: AdTableRow; preset: AdTablePreset }) {
         </span>
       ) : null}
       {r.level === "ad" && r.known && r.confidence === "low" ? (
-        <span className="pill pill-neutral mkt-badge mkt-conf-low" title="Fewer submissions or wons than the confidence rule asks for; treat the costs as a weak signal.">
+        <span className="pill pill-neutral mkt-badge mkt-conf-low" title="Fewer submissions or wons over the trailing 90-day window than the confidence rule asks for; treat the costs as a weak signal.">
           low confidence
         </span>
       ) : null}
@@ -153,10 +158,15 @@ const COLS: Record<ColId, Col> = {
   budget: {
     id: "budget",
     label: "Budget",
-    title: "Shown only on the row of the level that owns it (the ad set, or the campaign when the campaign holds the budget); an ad has no budget of its own",
+    title: "The budget of the level that owns it: the ad set, or the campaign when the campaign holds the budget (CBO). An ad row shows its owner's budget, marked ad set / campaign",
     value: (r) => r.budget,
     dir: "asc",
-    cell: (r, c) => <span className="note">{r.budget ?? (c.view === "ad" && r.level === "ad" ? <span title="The budget belongs to the ad set (or the campaign); switch the grouping to see it.">— (ad set)</span> : "—")}</span>,
+    cell: (r) => (
+      <span className="note">
+        {r.budget ?? "—"}
+        {r.budget && r.level === "ad" && r.budgetOwner ? <span className="note"> · {r.budgetOwner === "adset" ? "ad set" : "campaign"}</span> : null}
+      </span>
+    ),
   },
   days: { id: "days", label: "Days", title: "Days since Meta's created time", num: true, value: (r) => r.daysRunning, dir: "desc", cell: (r) => num(r.daysRunning) },
   spend: { id: "spend", label: "Spend", title: "The Meta object's own spend over the range's days", num: true, value: (r) => r.spend, dir: "desc", cell: (r) => (r.spend === null ? "—" : usd(r.spend)) },
@@ -220,7 +230,8 @@ const COLS: Record<ColId, Col> = {
       </span>
     ),
   },
-  cpw: { id: "cpw", label: "Cost / won", title: "Spend ÷ won", num: true, value: (r) => r.cpw, dir: "asc", cell: (r) => money(r.cpw) },
+  cpw: { id: "cpw", label: "Cost / won (range)", title: "The range's spend ÷ the wons landed in the range; the headline figure is the trailing column", num: true, value: (r) => r.cpw, dir: "asc", cell: (r) => money(r.cpw) },
+  ngt: { id: "ngt", label: "NGT earned", title: "Veteran won in the range × the funder's earnings per Veteran won (config/marketing-business.json)", num: true, value: (r) => r.ngtEarnings ?? null, dir: "desc", cell: (r) => money(r.ngtEarnings) },
   revenue: { id: "revenue", label: "Revenue", title: "Won × the enrollment value by type (unknown-type wons earn nothing here)", num: true, value: (r) => r.revenue, dir: "desc", cell: (r) => money(r.revenue) },
   roas: { id: "roas", label: "ROAS", title: "Revenue ÷ spend", num: true, value: (r) => r.roas, dir: "desc", cell: (r) => ratio(r.roas) },
   cohortSubs: { id: "cohortSubs", label: "Subs to date", title: "Submissions to date by the leads created in the range", num: true, value: (r) => r.cohortSubmissions ?? 0, dir: "desc", cell: (r) => <b>{n(r.cohortSubmissions ?? 0)}</b> },
@@ -242,7 +253,26 @@ const COLS: Record<ColId, Col> = {
   },
   cohortCps: { id: "cohortCps", label: "Cost / sub (cohort)", title: "The range's spend ÷ the cohort's submissions to date", num: true, value: (r) => r.cps, dir: "asc", cell: (r) => money(r.cps) },
   cohortCpw: { id: "cohortCpw", label: "Cost / won (cohort)", title: "The range's spend ÷ the cohort's wons to date", num: true, value: (r) => r.cpw, dir: "asc", cell: (r) => money(r.cpw) },
-  cpwTrailing: { id: "cpwTrailing", label: "Cost / won (trailing 90d)", title: "The ad's spend ÷ wons over the trailing window ending today", num: true, value: (r) => r.cpwTrailing ?? null, dir: "asc", cell: (r) => money(r.cpwTrailing) },
+  cpwTrailing: {
+    id: "cpwTrailing",
+    label: "Cost / won (trailing 90d)",
+    title: "The headline cost per won: the object's spend ÷ its wons over the trailing window ending today; coloured against the cost-per-won threshold for its majority lead type",
+    num: true,
+    value: (r) => r.cpwTrailing ?? null,
+    dir: "asc",
+    cell: (r) => (
+      <span
+        className={r.vsCpwTarget === "under" ? "mkt-under" : r.vsCpwTarget === "over" ? "mkt-over" : undefined}
+        title={
+          r.trailingSpend !== null && r.trailingSpend !== undefined
+            ? `${usd(r.trailingSpend)} over ${n(r.trailingWon ?? 0)} won in the trailing window${r.cpwTarget !== null && r.cpwTarget !== undefined ? ` · ${r.vsCpwTarget === "under" ? "at or under" : "over"} the ${r.majorityType ?? ""} cost-per-won threshold of ${usd(r.cpwTarget)}` : ""}`
+            : undefined
+        }
+      >
+        {money(r.cpwTrailing)}
+      </span>
+    ),
+  },
   perK: { id: "perK", label: "Subs / $1k", title: "Submissions per $1,000 of spend; only for ads younger than the new-ad limit", num: true, value: (r) => r.subsPerThousand ?? null, dir: "desc", cell: (r) => dec(r.subsPerThousand, 2) },
   spendWindow: { id: "spendWindow", label: "Spend (window)", title: "Spend over the last window", num: true, value: (r) => r.spendWindow ?? 0, dir: "desc", cell: (r) => money(r.spendWindow ?? 0) },
   freq: { id: "freq", label: "Frequency", title: "Impressions per person reached over the window (Meta)", num: true, value: (r) => r.frequency ?? null, dir: "desc", cell: (r) => dec(r.frequency, 2) },
@@ -254,11 +284,11 @@ const COLS: Record<ColId, Col> = {
 };
 
 /** The shared column set of By ad, Active ads and Enrollments by ad (one order, one meaning). */
-const COMMON: ColId[] = ["name", "id", "start", "adset", "campaign", "page", "status", "budget", "days", "spend", "metaLeads", "leads", "match", "types", "subs", "won", "cps", "cpw", "revenue", "roas"];
+const COMMON: ColId[] = ["name", "id", "start", "adset", "campaign", "page", "status", "budget", "days", "spend", "metaLeads", "leads", "match", "types", "subs", "won", "cpwTrailing", "cps", "cpw", "revenue", "roas", "ngt"];
 
 const PRESETS: Record<AdTablePreset, { cols: ColId[]; sort: { key: ColId; dir: "asc" | "desc" }; hint: string }> = {
   byad: { cols: COMMON, sort: { key: "subs", dir: "desc" }, hint: "default: submissions, highest first" },
-  active: { cols: COMMON, sort: { key: "cps", dir: "asc" }, hint: "default: cost per submission, cheapest first" },
+  active: { cols: COMMON, sort: { key: "cpwTrailing", dir: "asc" }, hint: "default: trailing cost per won, cheapest first" },
   enrollments: { cols: COMMON, sort: { key: "won", dir: "desc" }, hint: "default: most wons first" },
   funnel: { cols: ["name", "id", "start", "page", "status", "spend", "leads", "match", "types", "appts", "held", "leadAppt", "subs", "leadSub", "won", "lost", "lostRate", "cps", "cpw"], sort: { key: "leads", dir: "desc" }, hint: "default: most leads first" },
   cohort: { cols: ["name", "id", "start", "page", "status", "days", "spend", "leads", "types", "cohortSubs", "cohortWon", "cohortCps", "cohortCpw", "cpwTrailing", "perK"], sort: { key: "cohortSubs", dir: "desc" }, hint: "default: most submissions to date first" },

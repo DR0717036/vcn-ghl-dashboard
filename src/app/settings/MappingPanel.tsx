@@ -33,7 +33,7 @@ import MetaSyncButton from "./MetaSyncButton";
 import { accountLabel, describeMetaEnv, maskAccountId } from "@/lib/meta/env";
 import { metaUsage } from "@/lib/meta/http";
 import { backfillStateFor, META_SYNC_KIND, metaPausedUntil } from "@/lib/meta/sync";
-import { metaAccountsList, metaCounts } from "@/lib/meta/store";
+import { leadFormAdRows, metaAccountsList, metaCounts } from "@/lib/meta/store";
 import { accountConfig, groupForAccount, marketingConfig } from "@/lib/marketing/config";
 
 const TZ = mappingConfig.timezone;
@@ -152,6 +152,13 @@ export default async function MappingPanel() {
   const placeText = (r: { ad: number; page: number; source: number; tag: number; none: number }) => `${num(r.ad)} carry an AD ID · placed by page name ${num(r.page)} · by source / form name ${num(r.source)} · by tag ${num(r.tag)} · unplaced ${num(r.none)}`;
   const metaPaused = metaPausedUntil();
   const metaStats = metaCounts();
+  // Decision #116: the lead form behind each live ad's creative (read-only), so the forms the live ads use can be seen.
+  const leadFormRows = leadFormAdRows();
+  const leadFormIds = new Set(leadFormRows.map((r) => r.formId).filter(Boolean));
+  const leadFormsReadable = leadFormRows.filter((r) => r.formName).length;
+  const maskId = (id: string | null) => (id ? `…${id.slice(-5)}` : "—");
+  // Meta's error names the object id in full; keep the reason, mask the id.
+  const formErrorText = (e: string) => (/missing permissions/i.test(e) ? "Meta answers \"missing permissions\" (error 100): the form belongs to the page, and reading it needs a page-level permission" : e.replace(/\d{8,}/g, (m) => `…${m.slice(-5)}`).slice(0, 160));
 
   const adFields = ((): { missing: string[] } | null => {
     const raw = getState("ad_field_ids");
@@ -668,6 +675,56 @@ export default async function MappingPanel() {
         ) : (
           <p className="note">No Meta sync has run yet.</p>
         )}
+        <h3>Lead forms behind the live ads</h3>
+        <p className="note" data-lead-form-rows={leadFormRows.length} data-lead-form-ids={leadFormIds.size} data-lead-form-readable={leadFormsReadable}>
+          Every ad Meta reports ACTIVE, every ad of an active campaign, and every ad of a campaign named &quot;LG Test…&quot;, with the Facebook lead form its creative points at (the call to action&apos;s lead_gen_form_id, read with the
+          ads). The form&apos;s name needs a page-level permission the ads-only token does not have, so the sync tries once a week (GET only) and records Meta&apos;s answer here: {leadFormRows.length ? `${num(leadFormRows.length)} ads, ${num(leadFormIds.size)} distinct form${leadFormIds.size === 1 ? "" : "s"}, ${num(leadFormsReadable)} with a readable name` : "no ad to show yet"}.
+          Ids are shown masked (last 5 digits).
+        </p>
+        {leadFormRows.length ? (
+          <table>
+            <thead>
+              <tr>
+                <th>Campaign</th>
+                <th>Ad</th>
+                <th>Ad status</th>
+                <th>Call to action</th>
+                <th>Lead form</th>
+                <th>Form name (Meta)</th>
+                <th>Page</th>
+              </tr>
+            </thead>
+            <tbody>
+              {leadFormRows.map((r) => (
+                <tr key={r.adId} style={r.campaignName?.startsWith("LG Test") ? { background: "rgba(245, 197, 24, 0.08)" } : undefined} data-lead-form-ad={maskId(r.adId)} data-lead-form-id={maskId(r.formId)}>
+                  <td>
+                    {r.campaignName ?? "—"}
+                    {r.campaignStatus ? <span className="note"> · {r.campaignStatus.toLowerCase().replace(/_/g, " ")}</span> : null}
+                  </td>
+                  <td>
+                    {r.adName ?? "—"} <span className="note">{maskId(r.adId)}</span>
+                  </td>
+                  <td>{r.adStatus === "ACTIVE" ? <span className="pill pill-ok">active</span> : <span className="pill pill-neutral">{(r.adStatus ?? "unknown").toLowerCase().replace(/_/g, " ")}</span>}</td>
+                  <td className="note">{r.ctaType ? r.ctaType.toLowerCase().replace(/_/g, " ") : "—"}</td>
+                  <td>{r.formId ? <code>{maskId(r.formId)}</code> : <span className="note">none in the creative</span>}</td>
+                  <td className="note">
+                    {r.formName ? (
+                      <>
+                        <b>{r.formName}</b>
+                        {r.formStatus ? ` · ${r.formStatus.toLowerCase()}` : ""}
+                      </>
+                    ) : r.formId ? (
+                      r.formError ? `unreadable with the ads-only token: ${formErrorText(r.formError)}` : "not checked yet (next sync)"
+                    ) : (
+                      "—"
+                    )}
+                  </td>
+                  <td className="note">{maskId(r.pageId)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : null}
       </section>
 
       <section className="card">

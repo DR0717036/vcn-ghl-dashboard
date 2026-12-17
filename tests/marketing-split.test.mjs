@@ -6,7 +6,7 @@
 
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { addSplit, emptyOutcome, emptySplit, inFunderWindow, leadTypeOf, metricsOf, monthWindow, monthWindows, splitAd, splitDiffs, splitSpend, sumSplits, taggedBoth } from "../src/lib/marketing/split.ts";
+import { accountSplitByAd, addSplit, isGapAd, emptyOutcome, emptySplit, inFunderWindow, leadTypeOf, metricsOf, monthWindow, monthWindows, splitAd, splitDiffs, splitSpend, sumSplits, taggedBoth } from "../src/lib/marketing/split.ts";
 
 const RULE = { army: ["army"], veteran: ["veteran"] };
 const VALUE = { army: 1160, veteran: 1500 };
@@ -154,5 +154,95 @@ describe("NGT funder windows (since 2026-07-20)", () => {
     assert.equal(monthWindow("2026-06", "2026-07-20", "2026-12-16"), null, "a month before the funder has no window");
     assert.equal(monthWindow("2027-01", "2026-07-20", "2026-12-16"), null, "a future month has no window");
     assert.deepEqual(monthWindow("2026-07", "2026-07-20", "2026-12-16")?.since, "2026-07-20");
+  });
+});
+
+describe("spend by ad, not by lead count (decision #116)", () => {
+  const out = (spend, leads, won = { army: 0, veteran: 0, unknown: 0 }) => ({ ...emptyOutcome(), spend, leads: { ...leads }, won: { ...won } });
+  const GAP = 0.7;
+  const addsUp = (s) => near(s.army.spend + s.veteran.spend + s.unattributed.spend, s.total.spend, "army + veteran + unattributed = total spend");
+
+  test("id ads: each ad's spend goes to its own leads' types; the unknown share is unattributed", () => {
+    const ads = [
+      { out: out(300, { army: 2, veteran: 1, unknown: 0 }), metaLeads: 3 },
+      { out: out(100, { army: 0, veteran: 1, unknown: 1 }), metaLeads: 2 },
+    ];
+    const s = accountSplitByAd(ads, [], VALUE, GAP);
+    near(s.army.spend, 200, "army");
+    near(s.veteran.spend, 150, "veteran");
+    near(s.unattributed.spend, 50, "unknown share");
+    assert.equal(s.noLeadSpend, 0);
+    assert.equal(s.gapSpend, 0);
+    assert.equal(s.fallbackSpend, 0);
+    assert.equal(s.ads, 2);
+    addsUp(s);
+  });
+
+  test("tracking-gap ads: their spend is assigned to the account's no-id leads by those leads' type shares; id ads keep their own split", () => {
+    const gap = { out: out(500, { army: 1, veteran: 1, unknown: 0 }), metaLeads: 20 }; // 2 of 20 = 10% match
+    const idAd = { out: out(300, { army: 2, veteran: 1, unknown: 0 }), metaLeads: 3 };
+    const placed = out(0, { army: 6, veteran: 4, unknown: 0 }, { army: 1, veteran: 1, unknown: 0 });
+    const s = accountSplitByAd([gap, idAd], [placed], VALUE, GAP);
+    near(s.army.spend, 200 + 300, "army: 2/3 of the id ad + 6/10 of the gap pool");
+    near(s.veteran.spend, 100 + 200, "veteran: 1/3 of the id ad + 4/10 of the gap pool");
+    near(s.unattributed.spend, 0, "nothing unattributed");
+    near(s.gapSpend, 500, "the gap pool");
+    assert.equal(s.gapAds, 1);
+    assert.equal(s.fallbackSpend, 0);
+    // Counts are unchanged by the rule: every lead on the account counted once by type.
+    assert.equal(s.army.leads, 1 + 2 + 6);
+    assert.equal(s.veteran.leads, 1 + 1 + 4);
+    assert.equal(s.veteran.won, 1);
+    assert.equal(s.veteran.revenue, 1500);
+    addsUp(s);
+  });
+
+  test("an ad with spend and no Meta lead (and no GHL lead) stays unattributed", () => {
+    const s = accountSplitByAd([{ out: out(80, { army: 0, veteran: 0, unknown: 0 }), metaLeads: 0 }, { out: out(20, { army: 0, veteran: 0, unknown: 0 }), metaLeads: null }], [out(0, { army: 3, veteran: 0, unknown: 0 })], VALUE, GAP);
+    near(s.noLeadSpend, 100, "no-lead spend");
+    assert.equal(s.zeroLeadAds, 2);
+    near(s.unattributed.spend, 100, "unattributed");
+    near(s.army.spend, 0, "the placed leads get nothing from ads Meta reports no lead for");
+    assert.equal(s.gapSpend, 0);
+    addsUp(s);
+  });
+
+  test("the fallback: no-id leads but no tracking-gap ad = lead-count share over every lead", () => {
+    const s = accountSplitByAd([{ out: out(300, { army: 2, veteran: 1, unknown: 0 }), metaLeads: 3 }], [out(0, { army: 0, veteran: 3, unknown: 0 })], VALUE, GAP);
+    near(s.army.spend, 100, "2 of 6 leads");
+    near(s.veteran.spend, 200, "4 of 6 leads");
+    near(s.fallbackSpend, 300, "all of it by the fallback");
+    assert.equal(s.gapSpend, 0);
+    addsUp(s);
+  });
+
+  test("tracking-gap ads with no no-id leads: a gap ad's spend goes by its own few leads, or is unattributed when it has none", () => {
+    const s = accountSplitByAd([{ out: out(500, { army: 1, veteran: 0, unknown: 0 }), metaLeads: 20 }, { out: out(200, { army: 0, veteran: 0, unknown: 0 }), metaLeads: 15 }], [], VALUE, GAP);
+    near(s.army.spend, 500, "own lead");
+    near(s.noLeadSpend, 200, "no GHL lead at all");
+    near(s.unattributed.spend, 200, "unattributed");
+    assert.equal(s.gapSpend, 0);
+    assert.equal(s.gapAds, 0);
+    addsUp(s);
+  });
+
+  test("isGapAd: Meta leads needed; under the cutoff share, zero GHL leads included", () => {
+    assert.equal(isGapAd({ out: out(10, { army: 0, veteran: 0, unknown: 0 }), metaLeads: null }, GAP), false);
+    assert.equal(isGapAd({ out: out(10, { army: 0, veteran: 0, unknown: 0 }), metaLeads: 0 }, GAP), false);
+    assert.equal(isGapAd({ out: out(10, { army: 0, veteran: 0, unknown: 0 }), metaLeads: 5 }, GAP), true);
+    assert.equal(isGapAd({ out: out(10, { army: 6, veteran: 0, unknown: 0 }), metaLeads: 10 }, GAP), true);
+    assert.equal(isGapAd({ out: out(10, { army: 7, veteran: 0, unknown: 0 }), metaLeads: 10 }, GAP), false);
+  });
+
+  test("roll-ups carry the gap and fallback spend, and splitDiffs reports a difference in them", () => {
+    const a = accountSplitByAd([{ out: out(500, { army: 0, veteran: 0, unknown: 0 }), metaLeads: 20 }], [out(0, { army: 1, veteran: 1, unknown: 0 })], VALUE, GAP);
+    const b = accountSplitByAd([{ out: out(300, { army: 2, veteran: 1, unknown: 0 }), metaLeads: 3 }], [out(0, { army: 0, veteran: 3, unknown: 0 })], VALUE, GAP);
+    const all = sumSplits([a, b]);
+    near(all.gapSpend, 500, "gap spend summed");
+    near(all.fallbackSpend, 300, "fallback spend summed");
+    assert.equal(all.gapAds, 1);
+    const broken = sumSplits([a, b]);
+    broken.gapSpend += 1;
+    assert.match(splitDiffs(all, broken, "x").join("\n"), /tracking-gap spend/);
   });
 });

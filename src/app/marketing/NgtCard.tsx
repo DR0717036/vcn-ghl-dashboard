@@ -16,12 +16,12 @@ const ratio = (v: number | null) => (v === null ? "—" : `${v.toFixed(2)}×`);
 export default function NgtCard({ ngt, typeRule }: { ngt: NgtData; typeRule: string }) {
   const t = ngt.total;
   return (
-    <div data-mkt-ngt-spend={t.total.spend.toFixed(2)} data-mkt-ngt-vet-spend={t.veteran.spend.toFixed(2)} data-mkt-ngt-vet-won={t.veteran.won} data-mkt-ngt-months={ngt.months.length} data-mkt-ngt-earnings={ngt.earnings === null ? "" : ngt.earnings.toFixed(2)}>
+    <div data-mkt-ngt-spend={t.total.spend.toFixed(2)} data-mkt-ngt-vet-spend={t.veteran.spend.toFixed(2)} data-mkt-ngt-vet-won={t.veteran.won} data-mkt-ngt-months={ngt.months.length} data-mkt-ngt-vfa-leads={ngt.vetFromArmyAds.leads} data-mkt-ngt-vfa-subs={ngt.vetFromArmyAds.submissions} data-mkt-ngt-vfa-won={ngt.vetFromArmyAds.won} data-mkt-ngt-earnings={ngt.earnings === null ? "" : ngt.earnings.toFixed(2)}>
       <KpiShell
         id="mkt-ngt"
         className="kpi-title-xl kpi-chart-auto"
         title={`${ngt.name} · spend funded since ${ngt.sinceLabel}`}
-        subtitle={`${ngt.covers} · the Veteran share by lead outcome share · ${ngt.name}'s return and VCN's revenue · month by month`}
+        subtitle={`${ngt.covers} · spend by ad; tracking-gap spend assigned to no-id leads · ${ngt.name}'s return and VCN's revenue · month by month`}
         value={
           <div className="stat-pair">
             <div>
@@ -52,7 +52,8 @@ export default function NgtCard({ ngt, typeRule }: { ngt: NgtData; typeRule: str
         }
         deltaLine={
           <span>
-            Not {ngt.name}-earning: <b>{usd(ngt.notEarningSpend)}</b> (Army {usd(t.army.spend)} + unattributed {usd(t.unattributed.spend)})
+            Not {ngt.name}-earning: <b>{usd(ngt.notEarningSpend)}</b> (Army {usd(t.army.spend)} + unattributed {usd(t.unattributed.spend)}) · Veterans from Army-targeted ads: <b>{n(ngt.vetFromArmyAds.leads)}</b> leads, <b>{n(ngt.vetFromArmyAds.submissions)}</b> submissions, <b>{n(ngt.vetFromArmyAds.won)}</b> wons
+            <span className="note"> ({n(ngt.vetFromArmyAds.ads)} ad{ngt.vetFromArmyAds.ads === 1 ? "" : "s"} whose leads since {ngt.sinceLabel} are mostly Army)</span>
           </span>
         }
         body={

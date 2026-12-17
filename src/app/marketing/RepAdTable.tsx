@@ -33,7 +33,7 @@ export default function RepAdTable({ rows, reps, rangeLabel }: { rows: RepAdRow[
             ))}
           </select>
         </label>
-        <span className="note">{rangeLabel} · most leads first · the rep is the owner of the lead&apos;s live opportunity, else the contact&apos;s assignee</span>
+        <span className="note">{rangeLabel} · most leads first · the rep is the contact&apos;s assigned user in GHL, else the owner of its live opportunity; &quot;Unassigned&quot; when neither</span>
       </div>
       <div className="scroll">
         <table className="rep-table mkt-table mkt-repad-table">

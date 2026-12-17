@@ -555,6 +555,15 @@ export function getDb(): DatabaseSync {
     );
     CREATE INDEX IF NOT EXISTS meta_insights_day ON meta_insights(level, day);
     CREATE INDEX IF NOT EXISTS meta_insights_campaign ON meta_insights(level, campaign_id, day);
+    -- Lead forms the ads' creatives point at (decision #116): what Meta said when the sync read the form (name, status), or the error when the ads token cannot read it.
+    CREATE TABLE IF NOT EXISTS meta_lead_forms (
+      id         TEXT PRIMARY KEY,
+      name       TEXT,
+      status     TEXT,
+      locale     TEXT,
+      error      TEXT,
+      checked_at TEXT NOT NULL
+    );
   `);
   // Saved CMO chats on the Ask AI page (owner request 2026-12-17; docs/DECISIONS.md #114): one row per chat, scoped to the admin who had it (user_email),
   // the turns and the saved-Q&A actions as JSON. The newest 200 per user are kept. The dashboard's own table; never GHL or Meta.
@@ -596,6 +605,10 @@ export function getDb(): DatabaseSync {
   ensureColumn(db, "contacts", "place_rule", "TEXT");
   ensureColumn(db, "contacts", "place_account", "TEXT");
   ensureColumn(db, "appointments", "title", "TEXT");
+  // Decision #116: the lead form, call-to-action type and page behind each ad's creative.
+  ensureColumn(db, "meta_ads", "lead_form_id", "TEXT");
+  ensureColumn(db, "meta_ads", "cta_type", "TEXT");
+  ensureColumn(db, "meta_ads", "page_id", "TEXT");
   return db;
 }
 

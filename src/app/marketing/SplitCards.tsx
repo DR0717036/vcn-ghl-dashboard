@@ -7,10 +7,15 @@
 // and ROAS changes are marked "early". Lead type is the pipeline of the
 // contact's most recently updated opportunity, tags only when it has none.
 // Decision #111: every lead counts, not only those with a Meta ad id — a lead
-// without one is placed on an account by its source, form name or tag, and
-// the account's spend is shared over all its leads; each card says how many
-// of its leads were ad-level attributed, and the leads no rule could place
-// sit in one "Unplaced" row under the All accounts card.
+// without one is placed on an account by its source, form name or tag; each
+// card says how many of its leads were ad-level attributed, and the leads no
+// rule could place sit in one "Unplaced" row under the All accounts card.
+// Decision #116: spend by ad, not by lead count — each ad's spend goes to its
+// own leads' types, a tracking-gap ad's spend is assigned to the account's
+// no-id leads, and lead-count share is only the fallback; the headline cost
+// per won is the trailing window's, the range's is "wons landed in range";
+// the funder's return (NGT earned, NGT ROAS) sits on every card; the All
+// accounts card carries the median days from lead to won by type.
 // Server component. Won is a count; revenue is won x the enrollment value in
 // config/marketing-business.json, never GHL's Opportunity Value.
 
@@ -66,6 +71,8 @@ interface Row {
   lowerIsBetter?: boolean;
   /** Built on wons, so "early" while the range is in progress. */
   early?: boolean;
+  /** Text under the figure instead of a change against the prior period (a trailing-window row has no prior period). */
+  noDelta?: string;
   army: [number | null, number | null];
   veteran: [number | null, number | null];
   unattributed?: [number | null, number | null];
@@ -73,7 +80,7 @@ interface Row {
   hook: string;
 }
 
-function rows(c: AccountCard): Row[] {
+function rows(c: AccountCard, trailingDays: number, funderName: string, earnsPerWon: number | null): Row[] {
   const f = (k: keyof SideFigures, fm: Fmt, withUnattributed = true, lowerIsBetter = false, early = false): Row => ({
     label: k === "spend" ? "Spend" : k === "leads" ? "Leads" : k === "submissions" ? "Submissions" : k === "won" ? "Won" : k === "lost" ? "Lost" : "Revenue",
     format: fm,
@@ -86,7 +93,18 @@ function rows(c: AccountCard): Row[] {
     hook: k,
   });
   const m = (k: keyof SideMetrics, label: string, fm: Fmt, lowerIsBetter: boolean, early = false): Row => ({ label, format: fm, lowerIsBetter, early, army: [c.metrics.army[k], c.prevMetrics.army[k]], veteran: [c.metrics.veteran[k], c.prevMetrics.veteran[k]], total: [c.metrics.total[k], c.prevMetrics.total[k]], hook: k });
-  return [f("spend", "usd", true, true), f("leads", "count"), f("submissions", "count"), f("won", "count", true, false, true), f("lost", "count", true, true), m("cps", "Cost per submission", "usd", true), m("cpw", "Cost per won", "usd", true, true), f("revenue", "usd", false, false, true), m("roas", "ROAS", "ratio", false, true)];
+  const t = c.trailing.metrics;
+  const trailing: Row = { label: `Cost per won · trailing ${trailingDays}d`, format: "usd", lowerIsBetter: true, noDelta: c.trailing.windowText, army: [t.army.cpw, null], veteran: [t.veteran.cpw, null], total: [t.total.cpw, null], hook: "cpw-trailing" };
+  const prevEarn = earnsPerWon === null ? null : c.prev.veteran.won * earnsPerWon;
+  const prevRoas = earnsPerWon === null || c.prev.total.spend <= 0 ? null : (c.prev.veteran.won * earnsPerWon) / c.prev.total.spend;
+  const ngt: Row[] =
+    earnsPerWon === null
+      ? []
+      : [
+          { label: `${funderName} earned · Veteran won × ${usd(earnsPerWon)}`, format: "usd", early: true, army: [null, null], veteran: [c.ngt.earnings, prevEarn], total: [c.ngt.earnings, prevEarn], hook: "ngt-earned" },
+          { label: `${funderName} ROAS · earned ÷ all spend`, format: "ratio", early: true, army: [null, null], veteran: [null, null], total: [c.ngt.roas, prevRoas], hook: "ngt-roas" },
+        ];
+  return [f("spend", "usd", true, true), f("leads", "count"), f("submissions", "count"), f("won", "count", true, false, true), f("lost", "count", true, true), m("cps", "Cost per submission", "usd", true), trailing, m("cpw", "Cost per won · wons landed in range", "usd", true, true), f("revenue", "usd"), m("roas", "ROAS", "ratio", false, true), ...ngt];
 }
 
 function Cell({ v, row, partial }: { v: [number | null, number | null] | undefined; row: Row; partial: boolean }) {
@@ -95,14 +113,15 @@ function Cell({ v, row, partial }: { v: [number | null, number | null] | undefin
     <td className="num">
       <b>{fmt(row.format, v[0])}</b>
       <br />
-      <SplitDelta value={v[0]} prev={v[1]} format={row.format} lowerIsBetter={row.lowerIsBetter} early={partial && Boolean(row.early)} />
+      {row.noDelta ? <span className="mkt-delta kpi-muted">{row.noDelta}</span> : <SplitDelta value={v[0]} prev={v[1]} format={row.format} lowerIsBetter={row.lowerIsBetter} early={partial && Boolean(row.early)} />}
     </td>
   );
 }
 
-function Card({ c, data, isAll, typeRule }: { c: AccountCard; data: SplitCardsData; isAll: boolean; typeRule: string }) {
+function Card({ c, data, isAll, typeRule, funderName }: { c: AccountCard; data: SplitCardsData; isAll: boolean; typeRule: string; funderName: string }) {
   const s = c.split;
-  const list = rows(c);
+  const list = rows(c, data.trailingDays, funderName, data.earnsPerWon);
+  const dw = data.daysToWon;
   const noLead = s.noLeadSpend;
   const unknownType = unknownTypeSpend(s);
   const hooks: Record<string, string | number> = {
@@ -116,6 +135,12 @@ function Card({ c, data, isAll, typeRule }: { c: AccountCard; data: SplitCardsDa
     "data-mkt-sp-army-spend": s.army.spend.toFixed(2),
     "data-mkt-sp-vet-spend": s.veteran.spend.toFixed(2),
     "data-mkt-sp-unattr-spend": s.unattributed.spend.toFixed(2),
+    "data-mkt-sp-gap-spend": s.gapSpend.toFixed(2),
+    "data-mkt-sp-fallback-spend": s.fallbackSpend.toFixed(2),
+    "data-mkt-sp-tr-spend": c.trailing.split.total.spend.toFixed(2),
+    "data-mkt-sp-tr-won": c.trailing.split.total.won,
+    "data-mkt-sp-ngt-earned": c.ngt.earnings === null ? "" : c.ngt.earnings.toFixed(2),
+    ...(isAll ? { "data-mkt-days-won-army": dw.army ?? "", "data-mkt-days-won-vet": dw.veteran ?? "", "data-mkt-days-won-all": dw.all ?? "" } : {}),
     "data-mkt-sp-attr-ad": c.attributed.adLevel,
     "data-mkt-sp-attr-coarse": c.attributed.coarse,
     "data-mkt-sp-attr-placed": c.attributed.placed,
@@ -123,6 +148,12 @@ function Card({ c, data, isAll, typeRule }: { c: AccountCard; data: SplitCardsDa
   const attrPct = s.total.leads > 0 ? `${Math.round((c.attributed.adLevel / s.total.leads) * 100)}%` : "—";
   const value: ReactNode = (
     <div className="stat-pair">
+      <div>
+        <div className="stat-value">{fmt("usd", c.trailing.metrics.total.cpw)}</div>
+        <div className="note" title={`Spend ÷ wons over ${c.trailing.windowText}: ${usd(c.trailing.split.total.spend)} over ${n(c.trailing.split.total.won)} won`}>
+          Cost / won · trailing {n(data.trailingDays)}d
+        </div>
+      </div>
       <div>
         <div className="stat-value">{usd(s.total.spend)}</div>
         <div className="note">Spend</div>
@@ -143,7 +174,7 @@ function Card({ c, data, isAll, typeRule }: { c: AccountCard; data: SplitCardsDa
         id={isAll ? "mkt-split-all" : `mkt-split-${c.masked.replace(/\W/g, "")}`}
         className="kpi-title-xl kpi-chart-auto mkt-split-card"
         title={c.label}
-        subtitle={`Army / Veteran / Total by lead outcome share · ${data.rangeLabel}`}
+        subtitle={`Army / Veteran / Total · ${data.spendRule} · ${data.rangeLabel}`}
         value={value}
         pill={
           <span className="pill pill-neutral" title="Leads carrying one of the account's AD IDs, out of every lead on the card (the rest carry an Adset / Campaign ID only, or were placed on the account by source, form name or tag)">
@@ -157,11 +188,21 @@ function Card({ c, data, isAll, typeRule }: { c: AccountCard; data: SplitCardsDa
                 Leads: <b>{n(c.attributed.adLevel)}</b> by AD ID{c.attributed.coarse ? <>, <b>{n(c.attributed.coarse)}</b> by Adset / Campaign ID only</> : null}, <b>{n(c.attributed.placed)}</b> placed on the account by source, form or tag · {" "}
               </>
             ) : null}
-            Spend share: <b>{pct(s.veteran.spend, s.total.spend)}</b> Veteran · <b>{pct(s.army.spend, s.total.spend)}</b> Army · <b>{pct(s.unattributed.spend, s.total.spend)}</b> unattributed, of which <b>{usd(noLead)}</b> on {n(s.zeroLeadAds)} ad{s.zeroLeadAds === 1 ? "" : "s"} with no GHL leads and <b>{usd(unknownType)}</b> on leads of unknown type
+            Spend share: <b>{pct(s.veteran.spend, s.total.spend)}</b> Veteran · <b>{pct(s.army.spend, s.total.spend)}</b> Army · <b>{pct(s.unattributed.spend, s.total.spend)}</b> unattributed, of which <b>{usd(noLead)}</b> on {n(s.zeroLeadAds)} ad{s.zeroLeadAds === 1 ? "" : "s"} with no GHL lead and <b>{usd(unknownType)}</b> on leads of unknown type
+            {" · "}tracking-gap spend assigned to no-id leads: <b>{usd(s.gapSpend)}</b>
+            {s.gapAds ? ` across ${n(s.gapAds)} ad${s.gapAds === 1 ? "" : "s"}` : ""}
+            {s.fallbackSpend > 0 ? <> · no tracking-gap ad here, so <b>{usd(s.fallbackSpend)}</b> was shared by lead count (the fallback rule)</> : null}
           </span>
         }
         deltaLine={
           <span>
+            {isAll ? (
+              <>
+                Median days lead → won (wons landed in range): Army <b>{dw.army === null ? "—" : n(dw.army)}</b>
+                {dw.sample.army ? <span className="note"> ({n(dw.sample.army)})</span> : null} · Veteran <b>{dw.veteran === null ? "—" : n(dw.veteran)}</b>
+                {dw.sample.veteran ? <span className="note"> ({n(dw.sample.veteran)})</span> : null} ·{" "}
+              </>
+            ) : null}
             Spend <SplitDelta value={s.total.spend} prev={c.prev.total.spend} format="usd" lowerIsBetter /> · won <SplitDelta value={s.total.won} prev={c.prev.total.won} format="count" early={data.partial} /> · revenue <SplitDelta value={s.total.revenue} prev={c.prev.total.revenue} format="usd" early={data.partial} /> vs {data.prevLabel}
           </span>
         }
@@ -194,7 +235,7 @@ function Card({ c, data, isAll, typeRule }: { c: AccountCard; data: SplitCardsDa
           </div>
         }
         notes={[
-          `Spend — the account's ad-level Meta spend over the range's days. The spend of ads with no GHL lead is unattributed; the rest is divided by the type shares of every lead on the card (the unknown-type share is unattributed too; the goal line separates the two). ${typeRule} Leads — contacts created in the range carrying one of the account's ad ids (an AD ID, or an Adset ID / Campaign ID only), plus leads with no usable Meta id placed on the account by the first rule that matches: the Facebook page named in their source, their Zapier source / form name, or their tag (config/marketing.json "placement"; most leads before Dec 16, 2026 came through Zapier or manual upload without an AD ID). Placed leads bring counts, not spend. Submissions and Won — the submission ledger and the won events in the range for such contacts. Lost — those leads whose live opportunity has status lost, as the Leads band counts it. The per-ad tables below use ad ids only.`,
+          `Spend — the account's ad-level Meta spend over the range's days, split by ad (decision #116): an ad's spend goes to the types of its own ad-id attributed GHL leads; a tracking-gap ad (Meta reports leads, GHL id-leads under the cutoff share of them) has its spend assigned to the account's no-id leads — leads placed on the account by source, form name or tag, and contacts known only to an ad set or campaign — by those leads' type shares, in proportion to each gap ad's Meta lead count (the goal line shows how much); an ad with spend and no Meta lead and no GHL lead is unattributed, and so is the unknown-type leads' share. Lead-count share over every lead is used only when the account has no-id leads but no tracking-gap ad (the goal line says so). The headline cost per won is the trailing ${n(data.trailingDays)}-day window's (${data.trailingText}): its spend ÷ its wons; the range row counts the wons landed in the range. Lead type: ${typeRule}`,
           `Revenue — won × ${usd(data.value.army)} (Army) or ${usd(data.value.veteran)} (Veteran), the amounts VCN earns per enrollment (config/marketing-business.json), split by the same rule as spend; a won whose contact has no type earns nothing here. ROAS — revenue ÷ spend. Costs are spend ÷ the count on the same side. The small figure under each number is the change against the prior period (${data.prevLabel}); lower is better for spend, lost and costs.${data.partial ? " The range is still in progress, so the changes in won, cost per won, revenue and ROAS are marked early: wons land weeks after the spend that produced them." : ""}`,
         ]}
       />
@@ -202,7 +243,7 @@ function Card({ c, data, isAll, typeRule }: { c: AccountCard; data: SplitCardsDa
   );
 }
 
-export default function SplitCards({ data, typeRule }: { data: SplitCardsData; typeRule: string }) {
+export default function SplitCards({ data, typeRule, funderName = "Funder" }: { data: SplitCardsData; typeRule: string; funderName?: string }) {
   const all = [...data.accounts, data.all];
   const o = data.outside;
   const pc = data.placement;
@@ -212,7 +253,7 @@ export default function SplitCards({ data, typeRule }: { data: SplitCardsData; t
       {[all.slice(0, 2), all.slice(2, 4), all.slice(4)].filter((r) => r.length).map((row, i) => (
         <div key={i} className="kpi-row cols-2">
           {row.map((c) => (
-            <Card key={c.masked} c={c} data={data} isAll={c === data.all} typeRule={typeRule} />
+            <Card key={c.masked} c={c} data={data} isAll={c === data.all} typeRule={typeRule} funderName={funderName} />
           ))}
         </div>
       ))}

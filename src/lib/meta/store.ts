@@ -3,7 +3,7 @@
 
 import type { DatabaseSync } from "node:sqlite";
 import { getDb } from "@/lib/db";
-import type { InsightLevel, InsightRow, MetaAccount, MetaAd, MetaAdset, MetaCampaign } from "@/lib/meta/read";
+import { leadFormOf, type InsightLevel, type InsightRow, type MetaAccount, type MetaAd, type MetaAdset, type MetaCampaign } from "@/lib/meta/read";
 
 export interface InsightDaily {
   level: InsightLevel;
@@ -102,13 +102,13 @@ export function upsertAdsets(actId: string, list: MetaAdset[], now: string): voi
 
 export function upsertAds(actId: string, list: MetaAd[], now: string): void {
   const db = getDb();
-  const up = db.prepare(`INSERT INTO meta_ads (id, account_id, campaign_id, adset_id, name, status, effective_status, creative_id, creative_name, thumbnail_url, image_url, title, body, created_time, updated_time, last_seen_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  const up = db.prepare(`INSERT INTO meta_ads (id, account_id, campaign_id, adset_id, name, status, effective_status, creative_id, creative_name, thumbnail_url, image_url, title, body, created_time, updated_time, last_seen_at, lead_form_id, cta_type, page_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET account_id = excluded.account_id, campaign_id = excluded.campaign_id, adset_id = excluded.adset_id, name = excluded.name, status = excluded.status, effective_status = excluded.effective_status,
       creative_id = excluded.creative_id, creative_name = excluded.creative_name, thumbnail_url = excluded.thumbnail_url, image_url = excluded.image_url, title = excluded.title, body = excluded.body,
-      created_time = excluded.created_time, updated_time = excluded.updated_time, last_seen_at = excluded.last_seen_at`);
+      created_time = excluded.created_time, updated_time = excluded.updated_time, last_seen_at = excluded.last_seen_at, lead_form_id = excluded.lead_form_id, cta_type = excluded.cta_type, page_id = excluded.page_id`);
   tx(db, () => {
-    for (const a of list) up.run(a.id, actId, a.campaign_id ?? null, a.adset_id ?? null, a.name ?? null, a.status ?? null, a.effective_status ?? null, a.creative?.id ?? null, a.creative?.name ?? null, a.creative?.thumbnail_url ?? null, a.creative?.image_url ?? null, a.creative?.title ?? null, a.creative?.body ?? null, a.created_time ?? null, a.updated_time ?? null, now);
+    for (const a of list) up.run(a.id, actId, a.campaign_id ?? null, a.adset_id ?? null, a.name ?? null, a.status ?? null, a.effective_status ?? null, a.creative?.id ?? null, a.creative?.name ?? null, a.creative?.thumbnail_url ?? null, a.creative?.image_url ?? null, a.creative?.title ?? null, a.creative?.body ?? null, a.created_time ?? null, a.updated_time ?? null, now, leadFormOf(a.creative).formId, leadFormOf(a.creative).ctaType, leadFormOf(a.creative).pageId);
   });
 }
 
@@ -159,4 +159,56 @@ export interface MetaAccountRow {
 }
 export function metaAccountsList(): MetaAccountRow[] {
   return getDb().prepare(`SELECT id, name, currency, timezone, account_status, last_seen_at FROM meta_accounts ORDER BY name`).all() as unknown as MetaAccountRow[];
+}
+
+// ---- lead forms behind the ads (decision #116) -------------------------------------------------------
+
+/** Form ids among the ads just read that have never been checked, or not within `staleDays`. */
+export function leadFormsToCheck(formIds: Iterable<string>, now: string, staleDays = 7): string[] {
+  const ids = [...new Set([...formIds].filter(Boolean))];
+  if (ids.length === 0) return [];
+  const db = getDb();
+  const cutoff = new Date(Date.parse(now) - staleDays * 86_400_000).toISOString();
+  const seen = new Map((db.prepare(`SELECT id, checked_at FROM meta_lead_forms WHERE id IN (${ids.map(() => "?").join(",")})`).all(...ids) as unknown as { id: string; checked_at: string }[]).map((r) => [r.id, r.checked_at]));
+  return ids.filter((id) => !seen.has(id) || (seen.get(id) as string) < cutoff);
+}
+
+/** Record what Meta said about a lead form: its name and status when readable, else the error (the ads token lacks the page permission). */
+export function upsertLeadForm(id: string, form: { name: string | null; status: string | null; locale: string | null } | null, error: string | null, now: string): void {
+  getDb()
+    .prepare(
+      `INSERT INTO meta_lead_forms (id, name, status, locale, error, checked_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET name = COALESCE(excluded.name, meta_lead_forms.name), status = COALESCE(excluded.status, meta_lead_forms.status), locale = COALESCE(excluded.locale, meta_lead_forms.locale), error = excluded.error, checked_at = excluded.checked_at`,
+    )
+    .run(id, form?.name ?? null, form?.status ?? null, form?.locale ?? null, error, now);
+}
+
+export interface LeadFormAdRow {
+  accountId: string;
+  campaignId: string | null;
+  campaignName: string | null;
+  campaignStatus: string | null;
+  adId: string;
+  adName: string | null;
+  adStatus: string | null;
+  ctaType: string | null;
+  pageId: string | null;
+  formId: string | null;
+  formName: string | null;
+  formStatus: string | null;
+  formError: string | null;
+  formCheckedAt: string | null;
+}
+
+/** Ads of active campaigns (and every campaign named like a test) with the lead form their creative points at and what Meta said about it, for Settings › Mapping. */
+export function leadFormAdRows(): LeadFormAdRow[] {
+  return getDb()
+    .prepare(
+      `SELECT a.account_id AS accountId, a.campaign_id AS campaignId, c.name AS campaignName, c.effective_status AS campaignStatus, a.id AS adId, a.name AS adName, a.effective_status AS adStatus,
+              a.cta_type AS ctaType, a.page_id AS pageId, a.lead_form_id AS formId, f.name AS formName, f.status AS formStatus, f.error AS formError, f.checked_at AS formCheckedAt
+         FROM meta_ads a LEFT JOIN meta_campaigns c ON c.id = a.campaign_id LEFT JOIN meta_lead_forms f ON f.id = a.lead_form_id
+        WHERE a.effective_status = 'ACTIVE' OR c.effective_status = 'ACTIVE' OR c.name LIKE 'LG Test%'
+        ORDER BY c.name, a.name, a.id`,
+    )
+    .all() as unknown as LeadFormAdRow[];
 }

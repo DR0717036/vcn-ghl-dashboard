@@ -30,7 +30,9 @@ function sideRows(card: AccountCard, value: Record<"army" | "veteran", number>):
   const m = card.metrics;
   const pm = card.prevMetrics;
   const row = (label: string, f: (x: SideFigures) => string) => ({ cells: [label, f(s.army), f(s.veteran), f(s.unattributed), f(s.total), f(p.total)] });
-  const met = (k: keyof SideMetrics, fmt: (v: number | null) => string) => ({ cells: [k === "cpl" ? "Cost / lead" : k === "cps" ? "Cost / submission" : k === "cpw" ? "Cost / won" : "ROAS", fmt(m.army[k]), fmt(m.veteran[k]), "—", fmt(m.total[k]), fmt(pm.total[k])] });
+  const met = (k: keyof SideMetrics, fmt: (v: number | null) => string) => ({ cells: [k === "cpl" ? "Cost / lead" : k === "cps" ? "Cost / submission" : k === "cpw" ? "Cost / won (range)" : "ROAS", fmt(m.army[k]), fmt(m.veteran[k]), "—", fmt(m.total[k]), fmt(pm.total[k])] });
+  const tr = card.trailing.metrics;
+  const ngt: { cells: string[]; bold?: boolean }[] = card.ngt.earnings === null ? [] : [{ cells: ["NGT earned", "—", usd(card.ngt.earnings), "—", usd(card.ngt.earnings), ""] }, { cells: ["NGT ROAS", "—", "—", "—", ratio(card.ngt.roas), ""] }];
   return [
     { cells: ["Spend", usd(s.army.spend), usd(s.veteran.spend), usd(s.unattributed.spend), usd(s.total.spend), usd(p.total.spend)], bold: true },
     row("Leads", (x) => n(x.leads)),
@@ -38,9 +40,11 @@ function sideRows(card: AccountCard, value: Record<"army" | "veteran", number>):
     row("Won", (x) => n(x.won)),
     row("Lost", (x) => n(x.lost)),
     met("cps", (v) => usd(v)),
+    { cells: ["Cost / won (trailing 90d)", usd(tr.army.cpw), usd(tr.veteran.cpw), "—", usd(tr.total.cpw), ""], bold: true },
     met("cpw", (v) => usd(v)),
     { cells: ["Revenue", usd(s.army.revenue), usd(s.veteran.revenue), "—", usd(s.total.revenue), usd(p.total.revenue)] },
     met("roas", ratio),
+    ...ngt,
     { cells: ["Per won", usd(value.army), usd(value.veteran), "—", "", ""] },
   ];
 }
@@ -91,8 +95,8 @@ export interface MarketingPdfInput {
   /** Ads with a won in the range (the page's Enrollments by ad rows). */
   enrollments: AdTableRow[];
   wonElsewhere: { coarse: number; placed: number; unplaced: number; total: number };
-  /** The cost-per-submission threshold in force per account, in words. */
-  thresholds: { account: string; cps: string }[];
+  /** The thresholds in force (decision #116: one set for every account), in words. */
+  thresholds: { account: string; cps: string; cpwVeteran?: string; cpwArmy?: string }[];
   attributionNote: string;
   typeRule: string;
   ngt: NgtData;
@@ -209,7 +213,7 @@ export function renderMarketingPdf(input: MarketingPdfInput): Buffer {
   table(d, d.left, cols, rows, { fontSize: 7.2, rowH: 12.5 });
   const flagged = input.active.filter((r) => r.flagged);
   const gaps = input.active.filter((r) => r.trackingGap);
-  d.para(`#1–#3 = the three cheapest submissions among active ads at or under the account's cost-per-submission threshold. "!" = spend above the flag multiple of that threshold with no submission: ${flagged.length ? flagged.map((r) => `${r.name} (${usd(r.spend)}, ${r.accountLabel})`).join("; ") : "none"}. "~" = tracking gap (GHL leads under the cutoff share of Meta's leads; no verdict on those rows): ${gaps.length ? gaps.map((r) => `${r.name} ${pct(r.matchRate)}`).join("; ") : "none"}. Thresholds in force: ${input.thresholds.map((t) => `${t.account} ${t.cps}`).join(" · ")}. Conf. = low under the confidence rule (few submissions or wons). Meta / GHL = Meta's lead count / GHL contacts carrying the AD ID; Match = GHL ÷ Meta. ${input.attributionNote}`, 7.5, d.t.muted);
+  d.para(`#1–#3 = the three cheapest trailing 90-day costs per won among active ads, at or under the cost-per-won threshold for the ad's majority lead type. "!" = spend above the flag multiple of that threshold with no submission: ${flagged.length ? flagged.map((r) => `${r.name} (${usd(r.spend)}, ${r.accountLabel})`).join("; ") : "none"}. "~" = tracking gap (GHL leads under the cutoff share of Meta's leads; no verdict on those rows): ${gaps.length ? gaps.map((r) => `${r.name} ${pct(r.matchRate)}`).join("; ") : "none"}. Thresholds in force: ${input.thresholds.map((t) => `${t.account} ${t.cps}`).join(" · ")}. Conf. = low under the confidence rule (few submissions or wons). Meta / GHL = Meta's lead count / GHL contacts carrying the AD ID; Match = GHL ÷ Meta. ${input.attributionNote}`, 7.5, d.t.muted);
 
   // Enrollments by ad
   d.kicker("Enrollments by ad");
