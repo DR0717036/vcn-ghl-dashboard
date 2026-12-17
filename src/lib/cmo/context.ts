@@ -3,10 +3,12 @@
 // directly. The live numbers come in as CmoLiveInput (built by
 // src/lib/cmo/data.ts from the same functions the Marketing page uses) and go
 // out as one compact JSON string capped at CMO_CONTEXT_CAP characters: the
-// ad tables keep their top rows and summarise the rest, shrinking in steps
-// until the whole context fits. Also here: the system prompt, the four
-// built-in prompts, the "questions for the admin" parser and the text a
-// saved answer appends to config/cmo-context.md.
+// ad tables (By ad, Active ads, Enrollments by ad, Cohort, Fatigue) keep
+// their top rows and summarise the rest, shrinking in steps until the whole
+// context fits. Also here: the system prompt, the five built-in prompts,
+// the "questions for the admin" parser and the text a saved answer appends
+// to config/cmo-context.md. Decision #110 added the match rate, confidence,
+// tracking gap, cohort, fatigue, targets and economics.
 
 /** Cap on the live-numbers JSON (characters). ~30k tokens, well under the model's window with the system prompt and the chat on top. */
 export const CMO_CONTEXT_CAP = 120_000;
@@ -33,12 +35,16 @@ export interface CmoCard {
   army: SideNums;
   veteran: SideNums;
   unattributed: SideNums;
+  /** The unattributed spend split: ads with spend but no GHL lead, and leads of unknown type. */
+  unattributedSplit?: { adsWithNoGhlLeads: number; leadsOfUnknownType: number };
   total: SideNums;
   priorTotal: SideNums;
 }
 
 export interface CmoAdRow {
   ad: string;
+  adId?: string | null;
+  startDay?: string | null;
   adset: string | null;
   campaign: string | null;
   account: string;
@@ -48,17 +54,54 @@ export interface CmoAdRow {
   spend: number;
   metaLeads: number | null;
   leads: number;
+  /** GHL leads ÷ Meta leads; trackingGap when under the cutoff (then no verdict on the row). */
+  matchRate?: number | null;
+  trackingGap?: boolean;
   army: number;
   veteran: number;
   unknown: number;
+  appointments?: number;
+  held?: number;
   submissions: number;
   won: number;
+  wonArmy?: number;
+  wonVeteran?: number;
+  wonUnknown?: number;
+  lost?: number;
   cps: number | null;
   cpw: number | null;
   revenue: number | null;
   roas: number | null;
+  /** "low" under the confidence rule (few submissions or wons). */
+  confidence?: "low" | "ok";
+  /** Cost per submission against the account's threshold: "under", "over", or null. */
+  vsThreshold?: "under" | "over" | null;
   best: number | null;
   flagged: string | null;
+}
+
+export interface CmoCohortRow extends CmoAdRow {
+  cohortSubmissions: number;
+  cohortWon: number;
+  cohortWonArmy: number;
+  cohortWonVeteran: number;
+  cohortWonUnknown: number;
+  cpsCohort: number | null;
+  cpwCohort: number | null;
+  cpwTrailing: number | null;
+  subsPerThousand: number | null;
+  maturing: boolean;
+}
+
+export interface CmoFatigueRow extends CmoAdRow {
+  spendWindow: number;
+  frequency: number | null;
+  ctr: number | null;
+  ctrPrior: number | null;
+  cpm: number | null;
+  cpsWindow: number | null;
+  cpsPrior: number | null;
+  fatigue: boolean;
 }
 
 export interface CmoRepRow {
@@ -73,27 +116,40 @@ export interface CmoRepRow {
 
 export interface CmoLiveInput {
   generatedAt: string;
-  range: { key: string; label: string; text: string; priorText: string };
+  range: { key: string; label: string; text: string; priorText: string; partial?: boolean };
   metaAsOf: string | null;
   ghlAsOf: string | null;
   value: { army: number; veteran: number };
-  funder: { name: string; since: string; covers: string; earnsFrom: string[] };
+  funder: { name: string; since: string; covers: string; earnsFrom: string[]; earnsPerVeteranWon?: number | null };
+  /** What a won is worth to whom, and what it costs in rep commission: the inputs for proposing targets. */
+  economics?: { repCommissionPerWon: number; vcnPerWon: { army: number; veteran: number }; funderEarnsPerVeteranWon: number | null };
+  attribution?: { completeFrom: string | null; note: string; typeRule: string };
+  thresholds?: unknown;
+  targets?: { set: { cps: number | null; cpwVeteran: number | null; cpwArmy: number | null; updatedAt: string | null }; perAccount: Record<string, unknown>[] };
   cards: CmoCard[];
   outsideTheCards: { leads: number; submissions: number; won: number; lost: number; note: string };
-  leadTypesInRange: { army: number; veteran: number; unknown: number; taggedBoth: number };
+  leadTypesInRange: { army: number; veteran: number; unknown: number; taggedBoth: number; byPipeline?: number; byTags?: number; untyped?: number };
   /** Every ad with spend or a contact in the range (the By ad table's ad view), submissions first. */
   ads: CmoAdRow[];
   /** Only ads Meta reports ACTIVE, cheapest submission first. */
   activeAds: CmoAdRow[];
-  accountAvgCps: { account: string; avgCps: number | null; spend: number; submissions: number }[];
+  /** @deprecated kept for older callers; the thresholds per account are under targets.perAccount. */
+  accountAvgCps?: { account: string; avgCps: number | null; spend: number; submissions: number }[];
   /** Every ad with a won in the range. */
   enrollmentsByAd: CmoAdRow[];
+  /** Wons in the range whose contact has no lead type (no program opportunity, no usable tag): to be fixed in GHL; they earn no revenue in the figures. */
+  unknownTypeWons?: { name: string | null; wonAt: string; pipeline: string; tags: string[]; ad: string | null; owner: string | null }[];
+  cohort?: { maturing: boolean; maturingDays: number; newAdDays: number; trailingWindow: string; totals: { leads: number; submissions: number; won: number }; rows: CmoCohortRow[] };
+  fatigue?: { windowDays: number; window: string; priorWindow: string; rows: CmoFatigueRow[] };
   ngt: {
     totalSpendFunded: number;
     veteranShare: number | null;
     veteran: SideNums;
     notEarningSpend: number;
-    months: { month: string; partial: boolean; spend: number; veteranSpend: number; veteranLeads: number; veteranSubmissions: number; veteranWon: number; costPerVeteranWon: number | null; notEarning: number }[];
+    earnsPerVeteranWon?: number | null;
+    earnings?: number | null;
+    earningsRoas?: number | null;
+    months: { month: string; partial: boolean; spend: number; veteranSpend: number; veteranLeads: number; veteranSubmissions: number; veteranWon: number; costPerVeteranWon: number | null; earnings?: number | null; earningsRoas?: number | null; vcnVeteranRevenue?: number; notEarning: number }[];
   };
   reps: CmoRepRow[];
   funnelDefinitions: Record<string, string>;
@@ -116,8 +172,22 @@ function roundSide(s: SideNums): SideNums {
   return { spend: r2(s.spend)!, leads: s.leads, submissions: s.submissions, won: s.won, lost: s.lost, revenue: r2(s.revenue)!, cpl: r2(s.cpl), cps: r2(s.cps), cpw: r2(s.cpw), roas: r2(s.roas) };
 }
 
-function roundAd(a: CmoAdRow): CmoAdRow {
-  return { ...a, spend: r2(a.spend)!, cps: r2(a.cps), cpw: r2(a.cpw), revenue: r2(a.revenue), roas: r2(a.roas) };
+function roundAd<T extends CmoAdRow>(a: T): T {
+  const out: T = { ...a, spend: r2(a.spend)!, cps: r2(a.cps), cpw: r2(a.cpw), revenue: r2(a.revenue), roas: r2(a.roas) };
+  if (a.matchRate !== undefined) out.matchRate = r2(a.matchRate);
+  const c = out as unknown as Partial<CmoCohortRow & CmoFatigueRow>;
+  if (c.cpsCohort !== undefined) c.cpsCohort = r2(c.cpsCohort);
+  if (c.cpwCohort !== undefined) c.cpwCohort = r2(c.cpwCohort);
+  if (c.cpwTrailing !== undefined) c.cpwTrailing = r2(c.cpwTrailing);
+  if (c.subsPerThousand !== undefined) c.subsPerThousand = r2(c.subsPerThousand);
+  if (c.spendWindow !== undefined) c.spendWindow = r2(c.spendWindow)!;
+  if (c.frequency !== undefined) c.frequency = r2(c.frequency);
+  if (c.ctr !== undefined) c.ctr = r2(c.ctr);
+  if (c.ctrPrior !== undefined) c.ctrPrior = r2(c.ctrPrior);
+  if (c.cpm !== undefined) c.cpm = r2(c.cpm);
+  if (c.cpsWindow !== undefined) c.cpsWindow = r2(c.cpsWindow);
+  if (c.cpsPrior !== undefined) c.cpsPrior = r2(c.cpsPrior);
+  return out;
 }
 
 /** The rows beyond the limit, folded into one summary line so no spend or outcome is lost. */
@@ -136,28 +206,39 @@ export function buildCmoContext(input: CmoLiveInput, cap: number = CMO_CONTEXT_C
     dataAsOf: { meta: input.metaAsOf ?? "no Meta sync yet", ghl: input.ghlAsOf ?? "no GHL sync yet" },
     dollarsPerWon: input.value,
     funder: input.funder,
+    economics: input.economics ?? null,
+    attribution: input.attribution ?? null,
+    thresholds: input.thresholds ?? null,
+    targets: input.targets ?? null,
     funnelDefinitions: input.funnelDefinitions,
     accountCards: input.cards.map((c) => ({ account: c.account, adsWithSpend: c.adsWithSpend, army: roundSide(c.army), veteran: roundSide(c.veteran), unattributed: roundSide(c.unattributed), total: roundSide(c.total), priorPeriodTotal: roundSide(c.priorTotal) })),
     outsideTheCards: input.outsideTheCards,
     leadTypesInRange: input.leadTypesInRange,
-    ngt: { ...input.ngt, totalSpendFunded: r2(input.ngt.totalSpendFunded), veteranShare: r2(input.ngt.veteranShare), veteran: roundSide(input.ngt.veteran), notEarningSpend: r2(input.ngt.notEarningSpend), months: input.ngt.months.map((m) => ({ ...m, spend: r2(m.spend), veteranSpend: r2(m.veteranSpend), costPerVeteranWon: r2(m.costPerVeteranWon), notEarning: r2(m.notEarning) })) },
+    ngt: { ...input.ngt, totalSpendFunded: r2(input.ngt.totalSpendFunded), veteranShare: r2(input.ngt.veteranShare), veteran: roundSide(input.ngt.veteran), notEarningSpend: r2(input.ngt.notEarningSpend), earnings: r2(input.ngt.earnings ?? null), earningsRoas: r2(input.ngt.earningsRoas ?? null), months: input.ngt.months.map((m) => ({ ...m, spend: r2(m.spend), veteranSpend: r2(m.veteranSpend), costPerVeteranWon: r2(m.costPerVeteranWon), earnings: r2(m.earnings ?? null), earningsRoas: r2(m.earningsRoas ?? null), notEarning: r2(m.notEarning) })) },
+    unknownTypeWons: input.unknownTypeWons ?? [],
     reps: input.reps,
-    accountAvgCps: input.accountAvgCps.map((a) => ({ ...a, avgCps: r2(a.avgCps), spend: r2(a.spend) })),
+    accountAvgCps: (input.accountAvgCps ?? []).map((a) => ({ ...a, avgCps: r2(a.avgCps), spend: r2(a.spend) })),
   };
-  const total = input.ads.length + input.activeAds.length + input.enrollmentsByAd.length;
+  const cohortRows = input.cohort?.rows ?? [];
+  const fatigueRows = input.fatigue?.rows ?? [];
+  const total = input.ads.length + input.activeAds.length + input.enrollmentsByAd.length + cohortRows.length + fatigueRows.length;
   let last: BuiltContext | null = null;
   for (const limit of AD_LIMIT_STEPS) {
     const ads = input.ads.slice(0, limit).map(roundAd);
     const active = input.activeAds.slice(0, limit).map(roundAd);
     const enr = input.enrollmentsByAd.slice(0, limit).map(roundAd);
+    const coh = cohortRows.slice(0, limit).map(roundAd);
+    const fat = fatigueRows.slice(0, limit).map(roundAd);
     const obj = {
       ...base,
       adsInRange: { listed: ads.length, of: input.ads.length, rows: ads, rest: summarise(input.ads, limit, "ads") },
       activeAds: { listed: active.length, of: input.activeAds.length, rows: active, rest: summarise(input.activeAds, limit, "active ads") },
       enrollmentsByAd: { listed: enr.length, of: input.enrollmentsByAd.length, rows: enr, rest: summarise(input.enrollmentsByAd, limit, "ads with a won") },
+      cohort: input.cohort ? { ...input.cohort, listed: coh.length, of: cohortRows.length, rows: coh, rest: summarise(cohortRows, limit, "cohort ads") } : null,
+      fatigue: input.fatigue ? { ...input.fatigue, listed: fat.length, of: fatigueRows.length, rows: fat, rest: summarise(fatigueRows, limit, "ads in the fatigue window") } : null,
     };
     const json = JSON.stringify(obj);
-    const listed = ads.length + active.length + enr.length;
+    const listed = ads.length + active.length + enr.length + coh.length + fat.length;
     last = { json, chars: json.length, adLimit: limit, adsListed: listed, adsSummarised: total - listed, truncated: false };
     if (json.length <= cap) return last;
   }
@@ -178,7 +259,12 @@ How you speak:
 - Say what you don't know rather than guessing. Never invent an ad, a campaign, a rep, a date or a figure that is not in the data. If the data does not contain what a question needs, say so and ask.
 - Where it helps, frame advice in terms of the offer (what the student gets and what it costs them), the lead magnet (the ad and its form: what it promises and who it attracts), and the constraint (the one step in the funnel that limits the whole: leads, submissions, or wons). Use your own words; no quotes from anyone.
 - Dates and the date range come from the data; "this month" means the range's month. Money is US dollars.
-- Keep the Army / Veteran distinction in view: VCN earns on both, the funder NGT earns only on Veteran results, and "unattributed" spend is spend whose leads are of unknown type or ads with no lead.
+- Keep the Army / Veteran distinction in view: VCN earns on both, the funder NGT earns only on Veteran results, and "unattributed" spend is spend whose leads are of unknown type or ads with no GHL lead (the data gives the two parts). A lead's type is the pipeline of its most recently updated opportunity, tags only when it has none; the data applies that rule everywhere.
+- Confidence: every ad row carries confidence "low" or "ok" (the rule is in thresholds.confidence). Whenever you recommend scaling, holding or cutting an ad, state its confidence, and treat low-confidence costs as weak evidence that needs more submissions or wons before acting on them.
+- Tracking gaps: an ad with trackingGap true has GHL leads under the cutoff share of Meta's lead count, so its outcome figures understate reality and the dashboard gives it no verdict. Hold it, say the gap is why, and ask for the tracking to be fixed; never cut or scale it on its outcome numbers.
+- Attribution: per-ad figures are complete only from the date in attribution.completeFrom (earlier leads came through Zapier or manual upload without ad ids). Say so when a range reaches back before it, and lean on the account cards and the funnel for those days.
+- Targets: judge cost per submission and cost per won against the threshold in force per account (targets.perAccount): the admin's target when set, else a provisional threshold (trailing median × factor), which you must call provisional. When asked to propose targets, work from the economics in the data (what NGT earns per Veteran won, what VCN earns per won by type, the rep commission per won, the current submission → won rates) and show the arithmetic.
+- Cohorts and fatigue: use the cohort view for what a range's leads produced to date (and say "still maturing" when it is), and the fatigue view (frequency, CTR against the prior window, cost per submission in each) before recommending more budget on an ad.
 
 When you need facts you don't have (pricing details, offer changes, capacity, budget ceilings, what the owner already tried), ask the admin: at most 3 questions at a time, at the END of your answer, under a heading exactly "## Questions for you", one question per line, each line starting with "Q: ". The admin can save answers to your memory (the Business Q&A below), so ask only what matters and do not repeat a question already answered there.
 
@@ -216,7 +302,14 @@ export const CMO_PROMPTS: CmoPrompt[] = [
   {
     key: "scale",
     label: "How to scale",
-    prompt: "Tell me how to scale: which ads or ad sets to increase, hold, or cut, with a budget suggestion for each (per day or per week) and the reasoning. Always state the cost per won and ROAS you are working from for each one, and flag where the sample is too small to trust. Keep the funder in view: Veteran results earn for NGT, Army results earn for VCN only.",
+    prompt:
+      "Tell me how to scale: which ads or ad sets to increase, hold, or cut, with a budget suggestion for each and the reasoning. Rules: hold any ad with a tracking gap and say the gap is why; state the confidence (low or ok) of every ad you name and treat low confidence as a reason to wait or test small; always state the cost per won and ROAS you are working from, against the account's threshold (target or provisional); size every increase in steps (for example +20% to +30% per step, a few days between steps, with the number you would watch and the level at which you would stop or roll back), never a jump to a final budget; check the fatigue view before adding budget to an ad. Keep the funder in view: Veteran results earn for NGT, Army results earn for VCN only.",
+  },
+  {
+    key: "targets",
+    label: "Propose targets",
+    prompt:
+      "Propose the targets the admin should enter under Settings › Marketing targets: a target cost per submission, a target cost per won for Veteran, and a target cost per won for Army. Work from the economics in the data: what NGT earns per Veteran won, what VCN earns per won by type (Army and Veteran), the rep commission per won, and the current submission → won rates (overall and by type, from the cards and the ad rows). Show the arithmetic step by step (break-even cost per won, a margin you would keep, the implied cost per submission from the submission → won rate), compare the proposals with the provisional thresholds and the trailing medians in the data, say which figures are weak and why, and finish with the three numbers to type in and a sentence on when to revisit them. You cannot set them yourself: tell the admin to enter them in Settings › Marketing targets.",
   },
   {
     key: "ngt",

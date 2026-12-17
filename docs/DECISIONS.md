@@ -2074,3 +2074,79 @@ the build brief. Newest at the bottom. Each entry has the date it was decided.
     field refused without touching the file, the CMO / Marketing / NGT PDFs
     in both themes with the right defaults). Read-only against GHL and
     Meta; the key is never logged.
+
+110. **Marketing page + CMO follow-ups from the CMO audit (owner request
+    2026-12-17).** Eleven changes, all read-only against GHL and Meta,
+    admins only, reps' pages unchanged, no Opportunity Value anywhere new.
+    (1) Lead type is pipeline-first: a contact's type is the pipeline of its
+    most recently updated live opportunity (Army CA Pipeline → army,
+    Veteran G.I. Bill → veteran, from config/ghl-mapping.json); tags
+    (army / veteran) decide only for a contact with no program opportunity;
+    unknown only when neither exists (src/lib/marketing/rules.ts
+    leadTypeFrom, src/lib/marketing/leadType.ts contactTypes). One rule
+    everywhere: the split cards, the ad tables, NGT, both emails and the
+    CMO context; revenue per won follows it, so spend and revenue split the
+    same way. (2) config/marketing-business.json gains
+    funder.earnsPerWon.veteran = 9942 and attributionCompleteFrom =
+    2026-12-16, plus economics (rep commission $250 per won) and every
+    threshold the page uses. The NGT card shows NGT's return (Veteran won ×
+    $9,942, and that ÷ all the spend funded as NGT ROAS) beside VCN's
+    revenue, in total and month by month; every per-ad table carries the
+    note "Per-ad attribution complete from Dec 16, 2026; earlier leads
+    arrived via Zapier or manual upload without ad IDs". (3) Every ad row
+    carries Meta leads, GHL leads and the match rate (GHL ÷ Meta); under
+    70% the row has a "tracking gap" badge and no flagged / best verdict.
+    Unattributed spend is split into "ads with no GHL leads" and "leads of
+    unknown type" on every card, and a "Wons with unknown lead type" card
+    lists the wons nobody can type, to be fixed in GHL. (4) Targets:
+    Settings › Marketing targets (new tab, src/app/settings/TargetsPanel.tsx
+    + TargetsForm.tsx, POST /api/admin/marketing/targets, table
+    marketing_targets in SQLite) holds the target cost per submission and
+    cost per won (Veteran, Army). Until set, the threshold per account is
+    provisional = the median of the account's per-ad trailing-90-day cost ×
+    1.5, labelled "provisional" on the page, in the emails and in the CMO
+    context. The spend flag (spend > 2× threshold, no submission) and the
+    three "best" badges (cheapest submissions at or under the threshold) use
+    it, not the account average. The CMO has a fifth button, "Propose
+    targets", that works the targets out from the economics in its context
+    and tells the admin to enter them in Settings. (5) A confidence badge
+    on every ad row: "low" under 10 submissions or under 5 wons; the system
+    prompt makes the CMO state it on every recommendation. (6) A Cohort
+    card: the leads created in the range followed to today (submissions and
+    wons to date, by ad and by type), "still maturing" while the range ended
+    under 45 days ago, the trailing-90-day cost per won per ad and
+    submissions per $1,000 for ads under 30 days old; on a partial range the
+    cards' won / revenue / ROAS deltas say "early". (7) Funnel per ad
+    (appointments booked and held, lead→appointment, lead→submission, lost
+    rate) and a Rep by ad table with a rep filter, so bad leads can be told
+    from slow follow-up. (8) Fatigue: frequency, CTR and CPM per ad from the
+    Meta insights already cached (impressions, link clicks, reach; nothing
+    new read from Meta), last-7-days cost per submission vs the 7 before,
+    and a "fatigue" badge when frequency > 3 and CTR fell more than 30%.
+    (9) One unified ad table (src/lib/marketing/outcomes.ts adTable →
+    AdTableRow, rendered by src/app/marketing/AdTable.tsx with presets) feeds
+    By ad, Active ads, Enrollments by ad, Funnel per ad, Cohort and
+    Fatigue, so they agree by construction: the same column set, Ad ID and
+    start date on every row, budgets only on the row of the level that owns
+    them, rows under $20 of spend collapsed into an expandable "small
+    tests" row, and the last 4 of the ad id after a name several ads share.
+    The three old table components were deleted. (10) The CMO context
+    carries the match rate, confidence, tracking gaps, thresholds in force,
+    the economics, the cohort and fatigue rows, the unknown-type wons and
+    the attribution note; "How to scale" now requires holding any ad with a
+    tracking gap, stating confidence and sizing increases in steps.
+    (11) Tests: tests/marketing-rules.test.mjs (no server: the
+    pipeline-first rule including a contact tagged both with an Army
+    opportunity, the match rate and gap, confidence, the median and the
+    provisional threshold, the cohort maturing rule, the small-tests
+    collapse and its summed row, the fatigue rule, the name
+    disambiguation); tests/cmo.test.mjs updated for the five prompts, the
+    scale prompt's rules and the new context fields; /api/admin/reconcile
+    and tests/reconcile.test.mjs now also check that every per-ad table
+    agrees with the unified rows for the same ad (functions and rendered
+    page, via data-ad-* hooks on every row), that no-lead + unknown-type =
+    unattributed, that NGT earnings = Veteran won × $9,942 and the months
+    add up, that the unknown-wons list and the attribution note are on the
+    page, and that no ad with a tracking gap carries a verdict. The emails'
+    month-to-date block shows confidence and vs-threshold on the top ads,
+    lists tracking gaps, states the thresholds in force and the type rule.

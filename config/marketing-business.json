@@ -1,5 +1,5 @@
 {
-  "_comment": "Business figures behind the Marketing page's Army vs Veteran split, the per-account cards, the NGT section and the PDF exports (owner request 2026-12-16; docs/DECISIONS.md #108). Read on every request, so an edit needs no restart. enrollmentValue: the dollars VCN earns per won opportunity, by lead type (veteran / army); revenue on the page = won count x this figure, never GHL's Opportunity Value. funder: who funds the ad spend; since = the first day (YYYY-MM-DD, America/New_York) the funder's spend is counted; covers = a note (every connected ad account is counted); earnsFrom = the lead types whose outcomes earn for the funder (the rest is shown as 'not NGT-earning'). No payment or card details belong anywhere in this project. leadTypes: army = a contact carrying any of these tags (lowercase), veteran = any of these; a contact with neither is 'unknown' and its share of spend is reported as 'unattributed'; a contact tagged both army and veteran is also counted as unknown (ambiguous), and the page says how many. lost: how Lost is detected = the contact's live opportunity has status 'lost', the same rule as the Leads band (opportunity status, never a stage name).",
+  "_comment": "Business figures behind the Marketing page's Army vs Veteran split, the per-account cards, the NGT section, the ad tables, the CMO and the PDF exports (owner requests 2026-12-16 and 2026-12-17; docs/DECISIONS.md #108, #110). Read on every request, so an edit needs no restart. enrollmentValue: the dollars VCN earns per won opportunity, by lead type (veteran / army); revenue on the page = won count x this figure, never GHL's Opportunity Value. funder: who funds the ad spend; since = the first day (YYYY-MM-DD, America/New_York) the funder's spend is counted; covers = a note (every connected ad account is counted); earnsFrom = the lead types whose outcomes earn for the funder (the rest is shown as 'not NGT-earning'); earnsPerWon = what the funder itself earns per won by lead type (NGT's return = earnsPerWon.veteran x Veteran wons against the spend it funded). No payment or card details belong anywhere in this project. attributionCompleteFrom: the first day (YYYY-MM-DD) every new lead arrived with its Meta ad ids (GHL's native Facebook lead integration); every per-ad table says that earlier leads arrived via Zapier or manual upload without ad ids. leadTypes: rule 'pipeline-first' = a contact's type comes from the pipeline of its most recently updated live opportunity (Army CA Pipeline = army, Veteran G.I. Bill = veteran, from config/ghl-mapping.json programs); the tags listed here are the fallback only for a contact with no such opportunity (army = any of these tags, veteran = any of these; both or neither = unknown). Revenue per won follows the same rule. economics: repCommissionPerWon = the approximate rep commission per won the CMO nets out when it proposes targets. thresholds: trackingGapBelow = a match rate (GHL leads / Meta leads) under this is a 'tracking gap' and the row gets no spend flag; confidence = an ad row is 'low confidence' under this many submissions or this many wons; smallTestSpend = ad rows under this spend collapse into one 'small tests' row; cohortMaturingDays = a lead cohort younger than this is 'still maturing'; newAdDays = ads created within this many days show submissions per $1,000; trailingDays = the window for the provisional targets and the trailing cost per won; provisionalFactor = until targets are set under Settings, the threshold is the trailing median per account x this; flagSpendMultiple = an ad with no submission is flagged when its spend passes this multiple of the target cost per submission; fatigue = frequency above this and CTR down by more than this percentage against the prior window (windowDays) marks an ad 'fatigue'. lost: how Lost is detected = the contact's live opportunity has status 'lost', the same rule as the Leads band (opportunity status, never a stage name).",
   "enrollmentValue": {
     "veteran": 1500,
     "army": 1160
@@ -8,11 +8,37 @@
     "name": "NGT",
     "since": "2026-07-20",
     "covers": "all ad accounts",
-    "earnsFrom": ["veteran"]
+    "earnsFrom": ["veteran"],
+    "earnsPerWon": {
+      "veteran": 9942
+    }
   },
+  "attributionCompleteFrom": "2026-12-16",
   "leadTypes": {
+    "rule": "pipeline-first",
     "army": ["army"],
     "veteran": ["veteran"]
+  },
+  "economics": {
+    "repCommissionPerWon": 250
+  },
+  "thresholds": {
+    "trackingGapBelow": 0.7,
+    "confidence": {
+      "minSubmissions": 10,
+      "minWon": 5
+    },
+    "smallTestSpend": 20,
+    "cohortMaturingDays": 45,
+    "newAdDays": 30,
+    "trailingDays": 90,
+    "provisionalFactor": 1.5,
+    "flagSpendMultiple": 2,
+    "fatigue": {
+      "frequencyAbove": 3,
+      "ctrDropPct": 30,
+      "windowDays": 7
+    }
   },
   "lost": {
     "rule": "opportunity status = lost (the contact's live opportunity, program pipelines preferred), as the Leads band counts it"

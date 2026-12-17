@@ -245,6 +245,33 @@ describe("Marketing page (Meta ads) = dashboard counts (New Leads, Appointments 
         assert.ok(splitStart >= 0 && ngtStart > splitStart && funnelStart > ngtStart, "the split, NGT and funnel bands are not in order in the Marketing page HTML");
         assert.ok(!/Opportunity Value/.test(page.text.slice(splitStart, funnelStart)), "the split cards, active ads, enrollments by ad and NGT bands must not mention Opportunity Value");
         assert.ok(/data-mkt-active-rows="\d+"/.test(page.text) && /data-mkt-enroll-won="\d+"/.test(page.text), "no Active ads / Enrollments by ad tables in the Marketing page HTML");
+        // Every per-ad table on the page (decision #110) carries data-ad-* hooks on each row; the same ad id must show the same leads, type split, submissions, wons and Meta leads in every table, and match the functions.
+        const adRows = [...page.text.matchAll(/data-ad-row="ad:(\d+)" data-ad-id="\d+" data-ad-leads="(\d+)" data-ad-army="(\d+)" data-ad-vet="(\d+)" data-ad-unknown="(\d+)" data-ad-subs="(\d+)" data-ad-won="(\d+)" data-ad-meta-leads="(\d*)"/g)].map((x) => ({ id: x[1], leads: Number(x[2]), army: Number(x[3]), veteran: Number(x[4]), unknown: Number(x[5]), submissions: Number(x[6]), won: Number(x[7]), metaLeads: x[8] === "" ? null : Number(x[8]) }));
+        assert.ok(adRows.length >= m.adTables.ads, `only ${adRows.length} ad rows in the page HTML for ${m.adTables.ads} ads`);
+        const seen = new Map();
+        for (const row of adRows) {
+          const prev = seen.get(row.id);
+          if (prev) assert.deepEqual(row, prev, `ad ${row.id} shows different figures in two tables on the Marketing page`);
+          else seen.set(row.id, row);
+          assert.equal(row.army + row.veteran + row.unknown, row.leads, `ad ${row.id}: Army + Veteran + unknown differ from its leads`);
+        }
+        for (const fr of m.adTables.rows) {
+          const pr = seen.get(fr.id);
+          assert.ok(pr, `ad ${fr.id}: in the functions but not in the page HTML`);
+          for (const k of ["leads", "army", "veteran", "unknown", "submissions", "won", "metaLeads"]) assert.equal(pr[k], fr[k], `ad ${fr.id} · ${r.label}: page ${k} ${pr[k]}, function ${fr[k]}`);
+        }
+        assert.equal(m.adTables.agree, m.adTables.active + m.adTables.enrollments + m.adTables.cohort + m.adTables.fatigueCompared + m.adTables.ads, `${r.label}: not every row of the other ad tables agreed with the unified rows (${m.adTables.agree} agreed)`);
+        assert.ok(/data-mkt-perad-rows="\d+"/.test(page.text) && /data-mkt-cohort-rows="\d+"/.test(page.text) && /data-mkt-fatigue-rows="\d+"/.test(page.text) && /data-mkt-repad-rows="\d+"/.test(page.text), "no Funnel per ad / Cohort / Fatigue / Rep by ad tables in the Marketing page HTML");
+        const unknownWons = page.text.match(/data-mkt-unknown-wons="(\d+)"/);
+        assert.ok(unknownWons, "no unknown-type wons list in the Marketing page HTML");
+        assert.equal(Number(unknownWons[1]), m.adTables.unknownWons, "unknown-type wons on the page differ from the function");
+        const earnHook = page.text.match(/data-mkt-ngt-earnings="([\d.]*)"/);
+        assert.ok(earnHook, "no NGT earnings hook in the Marketing page HTML");
+        if (s.ngt.earnings !== null) assert.ok(Math.abs(Number(earnHook[1]) - s.ngt.earnings) < 0.011, `NGT earned · page ${earnHook[1]}, function ${s.ngt.earnings}`);
+        const noLead = page.text.match(/data-mkt-sp-nolead-spend="([\d.]+)" data-mkt-sp-spend="[\d.]+"[^>]*data-mkt-split-account="all"/);
+        assert.ok(noLead, "no no-lead spend hook on the All accounts card");
+        assert.ok(Math.abs(Number(noLead[1]) - s.all.noLeadSpend) < 0.011, `All accounts · no-lead spend page ${noLead[1]}, function ${s.all.noLeadSpend}`);
+        assert.ok(page.text.includes("Per-ad attribution complete from"), "the attribution note is missing from the Marketing page");
         const enrollTotal = page.text.match(/data-mkt-enroll-total-won="(\d+)"/);
         assert.ok(enrollTotal, "no Enrollments by ad total in the Marketing page HTML");
         assert.equal(Number(enrollTotal[1]), m.enrollments.page, `Enrollments by ad · ${r.label}: total won ${enrollTotal[1]} differs from the funnel's ${m.enrollments.page}`);

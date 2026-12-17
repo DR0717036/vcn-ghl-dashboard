@@ -10,6 +10,7 @@ import { fmtDateTime } from "@/lib/dates";
 import { getState } from "@/lib/db";
 import { isDenied, requireAdminApi } from "@/lib/guard";
 import { businessConfig } from "@/lib/marketing/business";
+import { LEAD_TYPE_RULE_TEXT } from "@/lib/marketing/leadType";
 import { funderInfo, ngtMonth } from "@/lib/marketing/outcomes";
 import { renderNgtMonthPdf } from "@/lib/marketing/pdf";
 import { pdfTheme } from "@/lib/pdf/doc";
@@ -28,6 +29,6 @@ export async function GET(req: Request): Promise<NextResponse> {
   if (!month) return NextResponse.json({ ok: false, error: `${monthKey} is outside the funder's span (from ${businessConfig().funder.since} to today).` }, { status: 404 });
   const ngt = funderInfo();
   const metaAsOf = getState("meta:last_ok_at");
-  const pdf = renderNgtMonthPdf({ month, ngt, generatedAt: fmtDateTime(now), metaAsOf: metaAsOf ? fmtDateTime(metaAsOf) : null, theme: pdfTheme(sp.get("theme"), "light") });
+  const pdf = renderNgtMonthPdf({ month, ngt, generatedAt: fmtDateTime(now), metaAsOf: metaAsOf ? fmtDateTime(metaAsOf) : null, typeRule: LEAD_TYPE_RULE_TEXT, theme: pdfTheme(sp.get("theme"), "light") });
   return new NextResponse(new Uint8Array(pdf), { headers: { "Content-Type": "application/pdf", "Content-Disposition": `${inline ? "inline" : "attachment"}; filename="ngt-${monthKey}.pdf"`, "Cache-Control": "private, no-store" } });
 }

@@ -73,7 +73,7 @@ describe("Ask AI · CMO mode: who may use it", () => {
   test("an admin gets the page with the four prompts and the chat; no Opportunity Value on it", async () => {
     const r = await call("/ask-ai?range=this_month", { cookie: admin });
     assert.equal(r.status, 200, `/ask-ai answered ${r.status}`);
-    assert.ok(r.text.includes('data-cmo-prompts="4"'), "the four built-in prompts are missing");
+    assert.ok(r.text.includes('data-cmo-prompts="5"'), "the five built-in prompts are missing");
     assert.ok(r.text.includes("data-cmo-chat"), "the chat is missing");
     assert.ok(!/Opportunity Value/i.test(r.text), "the Ask AI page must not mention Opportunity Value");
   });

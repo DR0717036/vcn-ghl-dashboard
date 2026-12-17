@@ -23,9 +23,11 @@ import { computeWonCard, semesterWonStage, type WonCardResult } from "@/lib/wonC
 import { computeCurrentPrograms, computeHeadline, wonOpps } from "@/lib/wonRow";
 import { computeStatusCards } from "@/lib/appointments";
 import { groupsFor, NO_GROUP } from "@/lib/marketing/data";
-import { byAdData } from "@/lib/marketing/byAd";
-import { ngtData, splitCards } from "@/lib/marketing/outcomes";
+import { businessConfig } from "@/lib/marketing/business";
+import { marketingConfig } from "@/lib/marketing/config";
+import { adTable, cohortByAd, fatigueByAd, hierarchy, ngtData, splitCards, unknownTypeSpend } from "@/lib/marketing/outcomes";
 import { splitDiffs, sumSplits } from "@/lib/marketing/split";
+import type { AdTableRow } from "@/lib/marketing/tableRows";
 import { nyDayKey } from "@/lib/dates";
 import { kpiNewLeads } from "@/lib/metrics";
 import type { Rep } from "@/lib/reps";
@@ -103,12 +105,29 @@ export interface MarketingCheck {
   unmappedInConnected: number;
   /** The "By ad" table: in every grouping the rows' leads, submissions and wons add up to the funnel's totals. */
   byAd: Record<"ad" | "adset" | "campaign", { rows: number; leads: number; submissions: number; won: number; spend: number }>;
+  /** The per-ad tables (decision #110): one computation feeds them all, so every table must agree with the unified rows on the same ad; `agree` counts the rows checked. */
+  adTables: {
+    ads: number;
+    active: number;
+    enrollments: number;
+    cohort: number;
+    fatigue: number;
+    /** Fatigue rows whose ad is in the unified rows (the rest had spend only in the window, outside a short range). */
+    fatigueCompared: number;
+    agree: number;
+    unknownWons: number;
+    trackingGaps: number;
+    flagged: number;
+    best: number;
+    thresholds: { masked: string; cps: number | null; source: string }[];
+    rows: { id: string; leads: number; army: number; veteran: number; unknown: number; submissions: number; won: number; metaLeads: number | null; spend: number | null }[];
+  };
   /** The Army vs Veteran split cards (decision #108): the account cards must add up to the All accounts card in every part, the All card plus the contacts outside the cards must equal the funnel, the All card's spend must equal the ad-level spend, and the NGT month for the range must equal the All card. */
   split: {
     accounts: SplitCardCheck[];
     all: SplitCardCheck;
     outside: { leads: number; submissions: number; won: number };
-    ngt: { months: number; spend: number; vetSpend: number; vetWon: number; monthSpend: number | null };
+    ngt: { months: number; spend: number; vetSpend: number; vetWon: number; monthSpend: number | null; earnings: number | null; earningsRoas: number | null };
   };
   diffs: string[];
 }
@@ -120,6 +139,8 @@ export interface SplitCardCheck {
   armySpend: number;
   vetSpend: number;
   unattrSpend: number;
+  noLeadSpend: number;
+  unknownTypeSpend: number;
   leads: number;
   submissions: number;
   won: number;
@@ -127,7 +148,7 @@ export interface SplitCardCheck {
   revenue: number;
 }
 
-function marketingCheck(range: DateRange, subsTotal: number | null): MarketingCheck {
+function marketingCheck(range: DateRange, subsTotal: number | null, now: Date = new Date()): MarketingCheck {
   const g = groupsFor(range.start, range.end);
   const diffs: string[] = [];
   const leadsCard = kpiNewLeads(range).value;
@@ -155,33 +176,77 @@ function marketingCheck(range: DateRange, subsTotal: number | null): MarketingCh
   if (pageLeads !== g.all.metaLeads) diffs.push(`page rows' Meta leads ${pageLeads} do not add up to the campaigns' ${g.all.metaLeads}`);
   for (const a of g.accounts) if (Math.abs(a.meta.spend - a.accountSpend) > Math.max(1, a.accountSpend * 0.01)) diffs.push(`${a.label}: its campaigns' spend ${a.meta.spend.toFixed(2)} differs from Meta's account-level spend ${a.accountSpend.toFixed(2)} by more than 1%`);
   if (g.unmappedInConnected > 0) diffs.push(`${g.unmappedInConnected} unmapped campaign(s) in an ad account that has a default campaign`);
-  // The By ad table: every contact lands in exactly one row per grouping, so each grouping adds up to the funnel.
-  const ba = byAdData(range);
+  // The per-ad tables (decision #110): one computation feeds By ad, Active ads, Enrollments by ad, Funnel per ad, Cohort and Fatigue, so the same ad must carry the same leads, type split, submissions and wons in every one, and every By ad grouping adds up to the funnel.
+  const h = hierarchy();
+  const cfg = marketingConfig();
+  const biz = businessConfig();
+  const table = adTable(range, now, cfg, biz, h);
   const byAd = {} as MarketingCheck["byAd"];
   for (const v of ["ad", "adset", "campaign"] as const) {
-    const rows = ba.views[v];
-    const sum = (f: (r: (typeof rows)[number]) => number) => rows.reduce((s, r) => s + f(r), 0);
-    byAd[v] = { rows: rows.length, leads: sum((r) => r.leads), submissions: sum((r) => r.submissions), won: sum((r) => r.won), spend: sum((r) => r.spend ?? 0) };
+    const rows = table.views[v];
+    const s2 = (f: (r: (typeof rows)[number]) => number) => rows.reduce((s, r) => s + f(r), 0);
+    byAd[v] = { rows: rows.length, leads: s2((r) => r.leads), submissions: s2((r) => r.submissions), won: s2((r) => r.won), spend: s2((r) => r.spend ?? 0) };
     if (byAd[v].leads !== g.all.leads) diffs.push(`By ad (${v}): rows' leads ${byAd[v].leads} do not add up to the funnel's ${g.all.leads}`);
     if (byAd[v].submissions !== g.all.submissions) diffs.push(`By ad (${v}): rows' submissions ${byAd[v].submissions} do not add up to the funnel's ${g.all.submissions}`);
     if (byAd[v].won !== g.all.enrollments) diffs.push(`By ad (${v}): rows' wons ${byAd[v].won} do not add up to the funnel's ${g.all.enrollments}`);
+    if (s2((r) => r.army + r.veteran + r.unknown) !== byAd[v].leads) diffs.push(`By ad (${v}): Army + Veteran + unknown leads do not add up to the rows' leads`);
+    if (s2((r) => r.wonArmy + r.wonVeteran + r.wonUnknown) !== byAd[v].won) diffs.push(`By ad (${v}): Army + Veteran + unknown wons do not add up to the rows' wons`);
   }
-  if (ba.totals.leads !== g.all.leads || ba.totals.submissions !== g.all.submissions || ba.totals.won !== g.all.enrollments) diffs.push(`By ad totals (${ba.totals.leads} / ${ba.totals.submissions} / ${ba.totals.won}) differ from the funnel (${g.all.leads} / ${g.all.submissions} / ${g.all.enrollments})`);
-  // The split cards (decision #108): parts add up to the whole, the whole plus the outside contacts equals the funnel, spend equals the ad-level spend.
-  const sc = splitCards(range);
-  const card = (c: (typeof sc)["all"]): SplitCardCheck => ({ masked: c.masked, label: c.label, spend: c.split.total.spend, armySpend: c.split.army.spend, vetSpend: c.split.veteran.spend, unattrSpend: c.split.unattributed.spend, leads: c.split.total.leads, submissions: c.split.total.submissions, won: c.split.total.won, lost: c.split.total.lost, revenue: c.split.total.revenue });
+  if (table.totals.leads !== g.all.leads || table.totals.submissions !== g.all.submissions || table.totals.won !== g.all.enrollments) diffs.push(`By ad totals (${table.totals.leads} / ${table.totals.submissions} / ${table.totals.won}) differ from the funnel (${g.all.leads} / ${g.all.submissions} / ${g.all.enrollments})`);
+  const byId = new Map(table.rows.map((r) => [r.id as string, r]));
+  const same = (a: AdTableRow, b: AdTableRow) => a.leads === b.leads && a.army === b.army && a.veteran === b.veteran && a.unknown === b.unknown && a.submissions === b.submissions && a.won === b.won && a.wonArmy === b.wonArmy && a.wonVeteran === b.wonVeteran && a.wonUnknown === b.wonUnknown && (a.spend ?? -1) === (b.spend ?? -1) && (a.metaLeads ?? -1) === (b.metaLeads ?? -1);
+  let agree = 0;
+  const cohort = cohortByAd(range, now, table, cfg, biz, h);
+  const fatigue = fatigueByAd(range, now, table, cfg, biz, h);
+  // The fatigue window (the last days of the range) can hold ads with spend and no lead or spend inside a shorter range (Today, This Week): those rows are compared only when the ad is in the unified rows.
+  const fatigueCompared = fatigue.rows.filter((r) => byId.has(r.id as string));
+  const otherTables: [string, AdTableRow[]][] = [["Active ads", table.active], ["Enrollments by ad", table.enrollments], ["By ad", table.views.ad.filter((r) => r.level === "ad" && r.known)], ["Cohort", cohort.rows], ["Fatigue", fatigueCompared]];
+  for (const [name, rows] of otherTables) {
+    for (const r of rows) {
+      const base = byId.get(r.id as string);
+      if (!base) {
+        diffs.push(`${name}: ad ${r.id} is not in the unified rows`);
+        continue;
+      }
+      if (!same(base, r)) diffs.push(`${name}: ad ${r.name} (${r.id}) shows ${r.leads} leads (${r.army}/${r.veteran}/${r.unknown}), ${r.submissions} subs, ${r.won} won; the unified row has ${base.leads} (${base.army}/${base.veteran}/${base.unknown}), ${base.submissions}, ${base.won}`);
+      else agree += 1;
+    }
+  }
+  if (table.active.some((r) => r.status !== "ACTIVE")) diffs.push("Active ads: a row Meta does not report ACTIVE");
+  if (table.enrollments.some((r) => r.won === 0)) diffs.push("Enrollments by ad: a row with no won");
+  for (const r of table.active) {
+    if (r.trackingGap && (r.flagged || r.best)) diffs.push(`Active ads: ${r.name} has a tracking gap but carries a verdict (flagged ${r.flagged}, best ${r.best})`);
+    if (r.best && r.vsTarget !== "under") diffs.push(`Active ads: ${r.name} is badged best but is not at or under the account's threshold`);
+  }
+  for (const r of table.rows) if (r.confidence !== ((r.submissions < biz.thresholds.confidence.minSubmissions || r.won < biz.thresholds.confidence.minWon) ? "low" : "ok")) diffs.push(`${r.name}: confidence badge does not follow the rule`);
+  if (cohort.totals.leads !== table.rows.filter((r) => r.leads > 0).reduce((s, r) => s + r.leads, 0)) diffs.push(`Cohort: rows' leads ${cohort.totals.leads} differ from the ads with leads in the range`);
+  for (const r of cohort.rows) if ((r.cohortSubmissions ?? 0) + 0 < 0 || (r.cohortWon ?? 0) < 0) diffs.push(`Cohort: ${r.name} has a negative count`);
+  for (const r of cohort.rows) if ((r.cohortWonArmy ?? 0) + (r.cohortWonVeteran ?? 0) + (r.cohortWonUnknown ?? 0) !== (r.cohortWon ?? 0)) diffs.push(`Cohort: ${r.name}: won by type does not add up to won to date`);
+  // The split cards (decision #108): parts add up to the whole, the whole plus the outside contacts equals the funnel, spend equals the ad-level spend; the unattributed share is the no-lead share plus the unknown-type share.
+  const sc = splitCards(range, cfg, biz, h);
+  const card = (c: (typeof sc)["all"]): SplitCardCheck => ({ masked: c.masked, label: c.label, spend: c.split.total.spend, armySpend: c.split.army.spend, vetSpend: c.split.veteran.spend, unattrSpend: c.split.unattributed.spend, noLeadSpend: c.split.noLeadSpend, unknownTypeSpend: unknownTypeSpend(c.split), leads: c.split.total.leads, submissions: c.split.total.submissions, won: c.split.total.won, lost: c.split.total.lost, revenue: c.split.total.revenue });
   diffs.push(...splitDiffs(sumSplits(sc.accounts.map((c) => c.split)), sc.all.split, "split cards: accounts summed vs All accounts"));
   for (const part of ["army", "veteran", "unattributed"] as const) if (Math.abs(sc.all.split[part].spend - sc.accounts.reduce((s, c) => s + c.split[part].spend, 0)) > 0.01) diffs.push(`split cards: ${part} spend does not add up across accounts`);
   if (Math.abs(sc.all.split.army.spend + sc.all.split.veteran.spend + sc.all.split.unattributed.spend - sc.all.split.total.spend) > 0.01) diffs.push(`split cards: Army + Veteran + unattributed spend ${(sc.all.split.army.spend + sc.all.split.veteran.spend + sc.all.split.unattributed.spend).toFixed(2)} differs from the total ${sc.all.split.total.spend.toFixed(2)}`);
+  if (sc.all.split.noLeadSpend > sc.all.split.unattributed.spend + 0.01) diffs.push(`split cards: the no-lead spend ${sc.all.split.noLeadSpend.toFixed(2)} exceeds the unattributed spend ${sc.all.split.unattributed.spend.toFixed(2)}`);
+  if (Math.abs(sc.all.split.noLeadSpend + unknownTypeSpend(sc.all.split) - sc.all.split.unattributed.spend) > 0.01) diffs.push(`split cards: no-lead ${sc.all.split.noLeadSpend.toFixed(2)} + unknown-type ${unknownTypeSpend(sc.all.split).toFixed(2)} differ from unattributed ${sc.all.split.unattributed.spend.toFixed(2)}`);
   if (sc.all.split.total.leads + sc.outside.leads !== g.all.leads) diffs.push(`split cards' leads ${sc.all.split.total.leads} plus outside ${sc.outside.leads} differ from the funnel's ${g.all.leads}`);
   if (sc.all.split.total.submissions + sc.outside.submissions !== g.all.submissions) diffs.push(`split cards' submissions ${sc.all.split.total.submissions} plus outside ${sc.outside.submissions} differ from the funnel's ${g.all.submissions}`);
   if (sc.all.split.total.won + sc.outside.won !== g.all.enrollments) diffs.push(`split cards' wons ${sc.all.split.total.won} plus outside ${sc.outside.won} differ from the funnel's ${g.all.enrollments}`);
   if (Math.abs(sc.all.split.total.spend - byAd.ad.spend) > 0.05) diffs.push(`split cards' spend ${sc.all.split.total.spend.toFixed(2)} differs from the ad-level spend ${byAd.ad.spend.toFixed(2)}`);
   if (sc.all.split.total.revenue !== sc.all.split.army.won * sc.value.army + sc.all.split.veteran.won * sc.value.veteran) diffs.push(`split cards: revenue ${sc.all.split.total.revenue} is not won x value`);
-  // The NGT months: their sum is the headline, and the month matching a whole-month or month-to-date range equals the All accounts card.
-  const ngt = ngtData(new Date());
+  // Type coverage: Army + Veteran + unknown = every lead in the range, and the typing sources add up too.
+  const cov = sc.coverage;
+  if (cov.army + cov.veteran + cov.unknown !== cov.leads) diffs.push(`lead types ${cov.army} + ${cov.veteran} + ${cov.unknown} do not add up to the ${cov.leads} leads`);
+  if (cov.byPipeline + cov.byTags + cov.untyped !== cov.leads) diffs.push(`type sources ${cov.byPipeline} + ${cov.byTags} + ${cov.untyped} do not add up to the ${cov.leads} leads`);
+  // The NGT months: their sum is the headline, the month matching a whole-month or month-to-date range equals the All accounts card, and the funder's return is Veteran won x its earnings per won.
+  const ngt = ngtData(now, cfg, biz, h);
   const monthSum = ngt.months.reduce((s, m) => s + m.split.total.spend, 0);
   if (Math.abs(monthSum - ngt.total.total.spend) > 0.05) diffs.push(`NGT months' spend ${monthSum.toFixed(2)} differs from the NGT total ${ngt.total.total.spend.toFixed(2)}`);
+  if (ngt.earnsPerWon !== null && (ngt.earnings === null || Math.abs(ngt.earnings - ngt.total.veteran.won * ngt.earnsPerWon) > 0.01)) diffs.push(`NGT earnings ${ngt.earnings} are not Veteran won ${ngt.total.veteran.won} x ${ngt.earnsPerWon}`);
+  if (ngt.earnings !== null && ngt.total.total.spend > 0 && Math.abs((ngt.earningsRoas ?? 0) - ngt.earnings / ngt.total.total.spend) > 0.0001) diffs.push("NGT ROAS is not earnings / spend funded");
+  const monthEarn = ngt.months.reduce((s, m) => s + (m.earnings ?? 0), 0);
+  if (ngt.earnings !== null && Math.abs(monthEarn - ngt.earnings) > 0.01) diffs.push(`NGT months' earnings ${monthEarn.toFixed(2)} differ from the total ${ngt.earnings.toFixed(2)}`);
   const monthKey = nyDayKey(range.start).slice(0, 7);
   const ngtMonth = range.key === "this_month" || range.key === "last_month" ? (ngt.months.find((m) => m.key === monthKey) ?? null) : null;
   if (ngtMonth && !ngtMonth.partial && Math.abs(ngtMonth.split.total.spend - sc.all.split.total.spend) > 0.05) diffs.push(`NGT ${ngtMonth.label} spend ${ngtMonth.split.total.spend.toFixed(2)} differs from the All accounts card ${sc.all.split.total.spend.toFixed(2)}`);
@@ -198,7 +263,22 @@ function marketingCheck(range: DateRange, subsTotal: number | null): MarketingCh
     accounts: g.accounts.map((a) => ({ masked: a.masked, label: a.label, campaign: a.groupKey, spend: a.meta.spend, accountSpend: a.accountSpend, metaLeads: a.meta.leads })),
     unmappedInConnected: g.unmappedInConnected,
     byAd,
-    split: { accounts: sc.accounts.map(card), all: card(sc.all), outside: { leads: sc.outside.leads, submissions: sc.outside.submissions, won: sc.outside.won }, ngt: { months: ngt.months.length, spend: ngt.total.total.spend, vetSpend: ngt.total.veteran.spend, vetWon: ngt.total.veteran.won, monthSpend: ngtMonth ? ngtMonth.split.total.spend : null } },
+    adTables: {
+      ads: table.rows.length,
+      active: table.active.length,
+      enrollments: table.enrollments.length,
+      cohort: cohort.rows.length,
+      fatigue: fatigue.rows.length,
+      fatigueCompared: fatigueCompared.length,
+      agree,
+      unknownWons: table.unknownWons.length,
+      trackingGaps: table.rows.filter((r) => r.trackingGap).length,
+      flagged: table.active.filter((r) => r.flagged).length,
+      best: table.active.filter((r) => r.best).length,
+      thresholds: table.thresholds.accounts.map((a) => ({ masked: a.masked, cps: a.cps.value, source: a.cps.source })),
+      rows: table.rows.map((r) => ({ id: r.id as string, leads: r.leads, army: r.army, veteran: r.veteran, unknown: r.unknown, submissions: r.submissions, won: r.won, metaLeads: r.metaLeads, spend: r.spend })),
+    },
+    split: { accounts: sc.accounts.map(card), all: card(sc.all), outside: { leads: sc.outside.leads, submissions: sc.outside.submissions, won: sc.outside.won }, ngt: { months: ngt.months.length, spend: ngt.total.total.spend, vetSpend: ngt.total.veteran.spend, vetWon: ngt.total.veteran.won, monthSpend: ngtMonth ? ngtMonth.split.total.spend : null, earnings: ngt.earnings, earningsRoas: ngt.earningsRoas } },
     diffs,
   };
 }
@@ -393,7 +473,7 @@ export function reconcile(key: ReconcileRange, now: Date = new Date()): Reconcil
 
   const won = wonChecks(range, roster);
   const teamPace = isMonth || isWeek ? teamPaceCheck(key, now, commission, subs.value, subs.rows, roster) : null;
-  const marketing = marketingCheck(range, subs.value);
+  const marketing = marketingCheck(range, subs.value, now);
   void NO_GROUP;
   return { range: key, label: range.label, asOf: coverage().lastCoreSyncOkAt ?? null, rows, won, teamPace, marketing, allMatch: rows.every((r) => r.diffs.length === 0) && won.every((w) => w.diffs.length === 0) && (teamPace?.diffs.length ?? 0) === 0 && marketing.diffs.length === 0 };
 }

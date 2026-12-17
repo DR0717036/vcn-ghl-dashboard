@@ -87,7 +87,7 @@ export const cplOf = (t: MetaTotals) => div(t.spend, t.leads);
 export const freqOf = (t: MetaTotals) => div(t.freqWeight, t.impressions);
 
 type ObjRow = { object_id: string; account_id: string; campaign_id: string | null; adset_id: string | null; spend: number; impressions: number; clicks: number; link_clicks: number; reach_days: number; freq_weight: number; leads: number; leads_onsite: number; leads_offsite: number; days: number };
-type ObjTotals = MetaTotals & { accountId: string; campaignId: string | null; adsetId: string | null };
+export type ObjTotals = MetaTotals & { accountId: string; campaignId: string | null; adsetId: string | null };
 
 export function metaByObject(level: "account" | "campaign" | "adset" | "ad", since: string, until: string): Map<string, ObjTotals> {
   const rows = getDb()

@@ -522,13 +522,15 @@ function marketingMtdHtml(m: MarketingReport, standalone = false): string {
     { firstLeft: true, boldFirst: true },
   );
   const top = x.topAds.length
-    ? `<div style="margin-top:10px">${label("Top 3 active ads by cost per submission")}</div>` + table(["Ad", "Campaign", "Account", "Spend", "Subs", "Cost / sub"], x.topAds.map((a) => [esc(a.name), esc(a.campaign ?? "—"), esc(a.account), fmtValue("usd", a.spend), n(a.submissions), fmtValue("usd", a.cps)]), { firstLeft: true, boldFirst: true })
-    : note("No active ad has a submission this month yet, so there is no cost per submission to rank.");
+    ? `<div style="margin-top:10px">${label("Top 3 active ads by cost per submission")}</div>` + table(["Ad", "Campaign", "Account", "Spend", "Subs", "Cost / sub", "vs threshold", "Confidence"], x.topAds.map((a) => [esc(a.name), esc(a.campaign ?? "—"), esc(a.account), fmtValue("usd", a.spend), n(a.submissions), fmtValue("usd", a.cps), a.vsTarget === "under" ? "under" : a.vsTarget === "over" ? "over" : "—", a.confidence]), { firstLeft: true, boldFirst: true })
+    : note("No active ad has a submission this month yet (outside tracking gaps), so there is no cost per submission to rank.");
+  const gaps = x.trackingGaps.length ? note(`Tracking gap (GHL leads under the cutoff share of Meta's leads; no verdict on these): ${x.trackingGaps.map((g) => `${esc(g.name)} (${esc(g.account)}, ${Math.round(g.matchRate * 100)}%)`).join("; ")}.`) : "";
   const flagged = x.flagged.length
     ? `<div style="margin-top:10px">${flagCards(x.flagged.map((f) => ({ level: "warn" as const, label: "Spend, no submission", text: `${f.name} (${f.account}): ${f.reason}` })))}</div>`
-    : note("No active ad is flagged: none has spent more than twice its account's average cost per submission without a submission.");
+    : note("No active ad is flagged: none has spent past the flag multiple of its account's cost-per-submission threshold without a submission.");
+  const thresholds = note(`Thresholds in force (target when set under Settings › Marketing targets, else provisional = trailing median × factor): ${x.thresholds.map((t) => `${esc(t.account)} ${esc(t.cps)}`).join(" · ")}.`);
   const head = standalone ? "" : `<div style="margin:14px 0 8px">${label(`Month to date · ${x.rangeText}`, 12)}</div>`;
-  return head + tiles + rows + top + flagged + note(`Month to date (${esc(x.rangeText)}), every ad account. Each ad's spend is split in the proportion of its GHL leads tagged army, veteran or neither (the unknown leads' share, and ads with no lead, are unattributed); the figures are those splits summed. Leads, submissions, won and lost are GHL's own counts for contacts that carry the ad's id; revenue is won × ${fmtValue("usd", x.value.army)} (Army) or ${fmtValue("usd", x.value.veteran)} (Veteran), never the value GHL carries on the opportunity. ${n(x.outside.leads)} leads, ${n(x.outside.submissions)} submissions and ${n(x.outside.won)} won this month carry no Meta ad id and are outside these figures. Full detail on the Marketing page.`);
+  return head + tiles + rows + top + gaps + flagged + thresholds + note(`Month to date (${esc(x.rangeText)}), every ad account. Each ad's spend is split in the proportion of its GHL leads by type (the unknown leads' share, and ads with no GHL lead, are unattributed); the figures are those splits summed. ${esc(x.typeRule)} Leads, submissions, won and lost are GHL's own counts for contacts that carry the ad's id; revenue is won × ${fmtValue("usd", x.value.army)} (Army) or ${fmtValue("usd", x.value.veteran)} (Veteran), never the value GHL carries on the opportunity. ${n(x.outside.leads)} leads, ${n(x.outside.submissions)} submissions and ${n(x.outside.won)} won this month carry no Meta ad id and are outside these figures. Full detail on the Marketing page.`);
 }
 
 /** The Marketing section body: four headline figures with change pills, one row per mapped campaign, the unmapped list, and the Meta alerts. */
@@ -1000,10 +1002,12 @@ function marketingMtdText(m: MarketingReport): string[] {
   const out: string[] = [];
   out.push(`Month to date (${x.rangeText}): spend ${fmtValue("usd", s.total.spend)} · ${n(s.total.leads)} leads · ${n(s.total.submissions)} submissions at ${money(x.metrics.total.cps)} each · ${n(s.total.won)} won at ${money(x.metrics.total.cpw)} each · revenue ${fmtValue("usd", s.total.revenue)}`);
   out.push(textTable(["", "Spend", "Leads", "Subs", "Cost/sub", "Won", "Cost/won", "Lost", "Revenue"], [["Army", fmtValue("usd", s.army.spend), n(s.army.leads), n(s.army.submissions), money(x.metrics.army.cps), n(s.army.won), money(x.metrics.army.cpw), n(s.army.lost), fmtValue("usd", s.army.revenue)], ["Veteran", fmtValue("usd", s.veteran.spend), n(s.veteran.leads), n(s.veteran.submissions), money(x.metrics.veteran.cps), n(s.veteran.won), money(x.metrics.veteran.cpw), n(s.veteran.lost), fmtValue("usd", s.veteran.revenue)], ["Unattributed", fmtValue("usd", s.unattributed.spend), n(s.unattributed.leads), n(s.unattributed.submissions), "—", n(s.unattributed.won), "—", n(s.unattributed.lost), "—"], ["Total", fmtValue("usd", s.total.spend), n(s.total.leads), n(s.total.submissions), money(x.metrics.total.cps), n(s.total.won), money(x.metrics.total.cpw), n(s.total.lost), fmtValue("usd", s.total.revenue)]], [13, 9, 6, 5, 9, 4, 9, 5, 9]));
-  if (x.topAds.length) out.push("Top 3 active ads by cost per submission: " + x.topAds.map((a, i) => `${i + 1}. ${a.name} (${a.account}) ${fmtValue("usd", a.cps)} on ${n(a.submissions)} subs / ${fmtValue("usd", a.spend)}`).join("; "));
-  else out.push("No active ad has a submission this month yet.");
+  if (x.topAds.length) out.push("Top 3 active ads by cost per submission: " + x.topAds.map((a, i) => `${i + 1}. ${a.name} (${a.account}) ${fmtValue("usd", a.cps)} on ${n(a.submissions)} subs / ${fmtValue("usd", a.spend)}, ${a.vsTarget ?? "no threshold"}, confidence ${a.confidence}`).join("; "));
+  else out.push("No active ad has a submission this month yet (outside tracking gaps).");
+  for (const g of x.trackingGaps) out.push(`[TRACKING GAP] ${g.name} (${g.account}): GHL leads are ${Math.round(g.matchRate * 100)}% of Meta's; no verdict on this ad.`);
   for (const f of x.flagged) out.push(`[WATCH] Spend, no submission: ${f.name} (${f.account}): ${f.reason}`);
   if (!x.flagged.length) out.push("No active ad is flagged for spend without a submission.");
+  out.push("Thresholds in force: " + x.thresholds.map((t) => `${t.account} ${t.cps}`).join("; ") + ". " + x.typeRule);
   return out;
 }
 

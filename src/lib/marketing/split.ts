@@ -2,8 +2,10 @@
 // docs/DECISIONS.md #108). Pure, no imports, so tests/marketing-split.test.mjs
 // can load it directly; the cache reads are in src/lib/marketing/outcomes.ts.
 //
-// The rule: for each ad, count its GHL leads tagged army, veteran or neither
-// ("unknown"), and split the ad's spend in those proportions. Unknown leads
+// The rule: for each ad, count its GHL leads by type (army, veteran or
+// "unknown"; the type itself is decided in src/lib/marketing/rules.ts,
+// pipeline first, tags as the fallback) and split the ad's spend in those
+// proportions. Unknown leads
 // take their share of spend too, reported as "unattributed"; an ad with spend
 // and no leads is wholly unattributed. Ad sets, campaigns, accounts and "all
 // accounts" are sums of their ads' splits, so the parts always add up to the
@@ -47,15 +49,17 @@ export interface Counts {
 export const zeroCounts = (): Counts => ({ army: 0, veteran: 0, unknown: 0 });
 export const sumCounts = (c: Counts): number => c.army + c.veteran + c.unknown;
 
-/** One ad's spend and outcomes for a window, before the split. */
+/** One ad's spend and outcomes for a window, before the split. Appointments (booked, and held = showed) are per-ad funnel figures (decision #110); the split itself does not use them. */
 export interface AdOutcome {
   spend: number;
   leads: Counts;
   submissions: Counts;
   won: Counts;
   lost: Counts;
+  appointments: Counts;
+  held: Counts;
 }
-export const emptyOutcome = (): AdOutcome => ({ spend: 0, leads: zeroCounts(), submissions: zeroCounts(), won: zeroCounts(), lost: zeroCounts() });
+export const emptyOutcome = (): AdOutcome => ({ spend: 0, leads: zeroCounts(), submissions: zeroCounts(), won: zeroCounts(), lost: zeroCounts(), appointments: zeroCounts(), held: zeroCounts() });
 
 /** Spend split by lead share: army, veteran, unattributed (the unknown leads' share, or everything when the ad has no leads). */
 export function splitSpend(spend: number, leads: Counts): { army: number; veteran: number; unattributed: number } {
@@ -89,10 +93,15 @@ export interface SplitTotals {
   total: SideFigures;
   /** Ads in the sum that had spend and no lead at all (their spend is unattributed). */
   zeroLeadAds: number;
+  /** The part of the unattributed spend that belongs to ads with spend and no GHL lead; the rest of it (unattributed.spend - noLeadSpend) is the unknown-type leads' share (decision #110). */
+  noLeadSpend: number;
   /** Ads summed. */
   ads: number;
 }
-export const emptySplit = (): SplitTotals => ({ army: zeroSide(), veteran: zeroSide(), unattributed: zeroSide(), total: zeroSide(), zeroLeadAds: 0, ads: 0 });
+export const emptySplit = (): SplitTotals => ({ army: zeroSide(), veteran: zeroSide(), unattributed: zeroSide(), total: zeroSide(), zeroLeadAds: 0, noLeadSpend: 0, ads: 0 });
+
+/** The unknown-type leads' share of the unattributed spend (never negative). */
+export const unknownTypeSpend = (s: SplitTotals): number => Math.max(0, s.unattributed.spend - s.noLeadSpend);
 
 /** One ad's split. `value` = dollars earned per won by lead type. */
 export function splitAd(ad: AdOutcome, value: Record<Side, number>): SplitTotals {
@@ -102,7 +111,8 @@ export function splitAd(ad: AdOutcome, value: Record<Side, number>): SplitTotals
   const veteran = side("veteran");
   const unattributed: SideFigures = { spend: s.unattributed, leads: ad.leads.unknown, submissions: ad.submissions.unknown, won: ad.won.unknown, lost: ad.lost.unknown, revenue: 0 };
   const total: SideFigures = { spend: ad.spend, leads: sumCounts(ad.leads), submissions: sumCounts(ad.submissions), won: sumCounts(ad.won), lost: sumCounts(ad.lost), revenue: army.revenue + veteran.revenue };
-  return { army, veteran, unattributed, total, zeroLeadAds: ad.spend > 0 && sumCounts(ad.leads) === 0 ? 1 : 0, ads: 1 };
+  const noLeads = ad.spend > 0 && sumCounts(ad.leads) === 0;
+  return { army, veteran, unattributed, total, zeroLeadAds: noLeads ? 1 : 0, noLeadSpend: noLeads ? ad.spend : 0, ads: 1 };
 }
 
 function addSide(a: SideFigures, b: SideFigures): void {
@@ -121,6 +131,7 @@ export function addSplit(a: SplitTotals, b: SplitTotals): SplitTotals {
   addSide(a.unattributed, b.unattributed);
   addSide(a.total, b.total);
   a.zeroLeadAds += b.zeroLeadAds;
+  a.noLeadSpend += b.noLeadSpend;
   a.ads += b.ads;
   return a;
 }
@@ -156,6 +167,7 @@ export function splitDiffs(a: SplitTotals, b: SplitTotals, label: string, tolera
       if (Math.abs(x - y) > tol) out.push(`${label}: ${part} ${k} ${x.toFixed(2)} vs ${y.toFixed(2)}`);
     }
   }
+  if (Math.abs(a.noLeadSpend - b.noLeadSpend) > tolerance) out.push(`${label}: no-lead spend ${a.noLeadSpend.toFixed(2)} vs ${b.noLeadSpend.toFixed(2)}`);
   return out;
 }
 

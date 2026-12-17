@@ -60,7 +60,13 @@ function input(nAds) {
     activeAds: ads,
     accountAvgCps: [{ account: "Cyber Careers Network page", avgCps: 307, spend: 3688, submissions: 12 }],
     enrollmentsByAd: ads.filter((a) => a.won > 0),
-    ngt: { totalSpendFunded: 71410.31, veteranShare: 0.62, veteran: side(44006, 3554, 230, 67), notEarningSpend: 27404, months: Array.from({ length: 6 }, (_, i) => ({ month: `Month ${i}`, partial: i === 5, spend: 10000 + i, veteranSpend: 6000 + i, veteranLeads: 500, veteranSubmissions: 30, veteranWon: 10, costPerVeteranWon: 600, notEarning: 4000 })) },
+    unknownTypeWons: [{ name: "Jane Doe", wonAt: "2026-12-10T15:00:00Z", pipeline: "Army CA Pipeline", tags: ["vcn26"], ad: null, owner: "Rep 1" }],
+    cohort: { maturing: true, maturingDays: 45, newAdDays: 30, trailingWindow: "Sep 18 – Dec 17, 2026", totals: { leads: 300, submissions: 20, won: 5 }, rows: [] },
+    fatigue: { windowDays: 7, window: "Dec 10 – Dec 16, 2026", priorWindow: "Dec 3 – Dec 9, 2026", rows: [] },
+    economics: { repCommissionPerWon: 250, vcnPerWon: { army: 1160, veteran: 1500 }, funderEarnsPerVeteranWon: 9942 },
+    attribution: { completeFrom: "2026-12-16", note: "Per-ad attribution complete from Dec 16, 2026; earlier leads arrived via Zapier or manual upload without ad IDs.", typeRule: "pipeline first" },
+    targets: { set: { cps: null, cpwVeteran: null, cpwArmy: null, updatedAt: null }, perAccount: [{ account: "Cyber Careers Network page", cps: 460, cpsSource: "provisional" }] },
+    ngt: { totalSpendFunded: 71410.31, veteranShare: 0.62, veteran: side(44006, 3554, 230, 67), notEarningSpend: 27404, earnsPerVeteranWon: 9942, earnings: 666114, earningsRoas: 9.33, months: Array.from({ length: 6 }, (_, i) => ({ month: `Month ${i}`, partial: i === 5, spend: 10000 + i, veteranSpend: 6000 + i, veteranLeads: 500, veteranSubmissions: 30, veteranWon: 10, costPerVeteranWon: 600, notEarning: 4000 })) },
     reps: Array.from({ length: 8 }, (_, i) => ({ rep: `Rep ${i}`, role: "full-time", submissions: i, won: 1, lost: 2, weeklyGoal: 5, monthlyQuota: 20 })),
     funnelDefinitions: { leads: "contacts created in the range", won: "first won per opportunity" },
   };
@@ -88,6 +94,12 @@ describe("CMO context builder: under the cap with 500 ads, the rest summarised",
     assert.equal(j.accountCards.length, 4);
     assert.equal(j.accountCards[3].total.spend, 4500);
     assert.equal(j.ngt.months.length, 6);
+    assert.equal(j.ngt.earnings, 666114, "the funder's return is in the context");
+    assert.equal(j.targets.perAccount[0].cpsSource, "provisional", "the thresholds in force are in the context");
+    assert.equal(j.economics.funderEarnsPerVeteranWon, 9942);
+    assert.equal(j.unknownTypeWons.length, 1);
+    assert.equal(j.cohort.of, 0);
+    assert.equal(j.fatigue.of, 0);
     assert.equal(j.reps.length, 8);
     assert.equal(j.adsInRange.rows[0].spend, 123.46, "money is rounded to cents in the context");
   });
@@ -206,11 +218,15 @@ describe("CMO chat trimming and system prompt", () => {
     assert.ok(s.includes('"veteran":1500'));
     assert.ok(/RECOMMEND-ONLY/.test(s) && /I'd recommend/.test(s));
     assert.ok(s.includes("## Questions for you"));
-    assert.equal(ctx.CMO_PROMPTS.length, 4);
+    assert.equal(ctx.CMO_PROMPTS.length, 5);
     assert.deepEqual(
       ctx.CMO_PROMPTS.map((p) => p.label),
-      ["Audit the dashboard", "Weekly review", "How to scale", "NGT summary"],
+      ["Audit the dashboard", "Weekly review", "How to scale", "Propose targets", "NGT summary"],
     );
+    const scale = ctx.CMO_PROMPTS.find((p) => p.key === "scale").prompt;
+    assert.ok(/tracking gap/i.test(scale) && /confidence/i.test(scale) && /steps/i.test(scale), "How to scale must require holding tracking gaps, stating confidence and sizing increases in steps");
+    assert.ok(/Settings › Marketing targets/.test(ctx.CMO_PROMPTS.find((p) => p.key === "targets").prompt), "Propose targets must send the admin to Settings");
+    assert.ok(/confidence/i.test(s) && /tracking ?gap/i.test(s) && /provisional/i.test(s), "the system prompt carries the confidence, tracking-gap and provisional-threshold rules");
   });
 });
 

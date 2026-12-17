@@ -4,9 +4,14 @@
 // scorecard uses. Admins only by default (config/pages.json).
 //
 // Bands, same design system as the scorecard: Alerts · Overview tiles ·
-// Army vs Veteran by account (split cards, active ads, enrollments by ad, the
-// PDF exports) · NGT · Funnel by campaign · Trend · Campaign / ad set / ad
-// tables · Lead quality. Decision #108 added the split, NGT and export parts.
+// Army vs Veteran by account (split cards, active ads, enrollments by ad,
+// unknown-type wons, the PDF exports) · NGT · Per-ad detail (funnel per ad,
+// rep by ad, cohort, fatigue) · Funnel by campaign (+ By ad, duplicates) ·
+// Trend · Campaign / ad set / ad tables · Lead quality. Decision #108 added
+// the split, NGT and export parts; decision #110 the pipeline-first lead
+// type, match rate, targets, confidence, cohort, fatigue and the unified ad
+// table (one computation, src/lib/marketing/outcomes.ts adTable, feeds every
+// per-ad table, so they agree by construction).
 
 import { fmtDateTime, fmtRange, isRangeKey, resolveRange, type RangeKey } from "@/lib/dates";
 import { chartSeries } from "@/lib/design";
@@ -29,16 +34,16 @@ import Motion from "../Motion";
 import RangePicker from "../RangePicker";
 import Reveal from "../Reveal";
 import type { Section } from "../sections";
-import ActiveAdsTable from "./ActiveAdsTable";
-import ByAdTable from "./ByAdTable";
-import EnrollmentsTable from "./EnrollmentsTable";
+import AdTable from "./AdTable";
 import ExportBar from "./ExportBar";
 import NgtCard from "./NgtCard";
+import RepAdTable from "./RepAdTable";
 import SplitCards from "./SplitCards";
 import { businessConfig } from "@/lib/marketing/business";
-import { activeAds, enrollmentsByAd, ngtData, splitCards } from "@/lib/marketing/outcomes";
+import { LEAD_TYPE_RULE_TEXT } from "@/lib/marketing/leadType";
+import { adTable, cohortByAd, fatigueByAd, hierarchy, ngtData, repByAd, splitCards, thresholdText } from "@/lib/marketing/outcomes";
 import FunnelTable from "./FunnelTable";
-import { byAdData, DUP_DAYS, DUP_WINDOW_MINUTES, recentDuplicates } from "@/lib/marketing/byAd";
+import { DUP_DAYS, DUP_WINDOW_MINUTES, recentDuplicates } from "@/lib/marketing/byAd";
 import { isOnMeta } from "@/lib/marketing/config";
 import MarketingTables from "./MarketingTables";
 import MarketingTiles from "./MarketingTiles";
@@ -51,7 +56,8 @@ const first = (v: string | string[] | undefined): string | undefined => (Array.i
 const MKT_SECTIONS: Record<string, Section> = {
   overview: { id: "mkt-overview", name: "Overview", desc: "Spend, leads, cost per step, ROAS and true cost", icon: "marketing" },
   split: { id: "mkt-split", name: "Army vs Veteran by account", desc: "Spend split by lead outcome share · active ads · enrollments by ad · PDF exports", icon: "won" },
-  ngt: { id: "mkt-ngt-band", name: "NGT · funder", desc: "Spend funded since the funder's first day and the Veteran share", icon: "invoices" },
+  ngt: { id: "mkt-ngt-band", name: "NGT · funder", desc: "Spend funded since the funder's first day, the Veteran share and NGT's return", icon: "invoices" },
+  perad: { id: "mkt-perad", name: "Per-ad detail", desc: "Funnel per ad · rep by ad · cohort to date · fatigue", icon: "activity" },
   funnel: { id: "mkt-funnel", name: "Funnel by campaign", desc: "Spend → leads → appointments → submissions → enrollments", icon: "leads" },
   trend: { id: "mkt-trend", name: "Trend", desc: "Spend against submissions, week by week", icon: "activity" },
   tables: { id: "mkt-tables", name: "Campaigns, ad sets and ads", desc: "Delivery, cost and results by level", icon: "submissions" },
@@ -75,15 +81,27 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pr
   const lastMeta = latestSyncRuns(META_SYNC_KIND, 1)[0];
   const alerts = computeMarketingAlerts(now, cfg);
   const d = computeMarketing(range, now, alerts);
-  const byAd = byAdData(range, cfg);
   const dups = recentDuplicates(now);
   const biz = businessConfig();
-  const cards = splitCards(range, cfg, biz);
-  const act = activeAds(range, now, cfg, biz);
-  const enr = enrollmentsByAd(range, cfg, biz);
-  const ngt = ngtData(now, cfg, biz);
+  const h = hierarchy();
+  const cards = splitCards(range, cfg, biz, h);
+  const table = adTable(range, now, cfg, biz, h);
+  const cohort = cohortByAd(range, now, table, cfg, biz, h);
+  const fatigue = fatigueByAd(range, now, table, cfg, biz, h);
+  const repad = repByAd(range, now, table, h);
+  const ngt = ngtData(now, cfg, biz, h);
   const hasMeta = Boolean(d.metaAsOf);
   const prevLabel = range.partial ? "same elapsed portion of the prior period" : "prior period";
+  const th = table.thresholds;
+  const targetsSet = th.targets.cps !== null || th.targets.cpwVeteran !== null || th.targets.cpwArmy !== null;
+  const flaggedCount = table.active.filter((r) => r.flagged).length;
+  const gapCount = table.rows.filter((r) => r.trackingGap).length;
+  const lowCount = table.rows.filter((r) => r.confidence === "low").length;
+  const enrollTotalWon = table.enrollments.reduce((s, r) => s + r.won, 0);
+  const attributionNote = table.attributionNote;
+  const confidenceNote = `Confidence: "low" under ${n(table.confidenceRule.minSubmissions)} submissions or under ${n(table.confidenceRule.minWon)} won; treat low-confidence costs as weak evidence.`;
+  const matchNote = `Meta leads = Meta's own lead count for the ad; GHL leads = contacts carrying its AD ID; match = GHL ÷ Meta. Under ${Math.round(table.trackingGapBelow * 100)}% the row carries a "tracking gap" badge and no flagged / best verdict: its leads are not reaching GHL with their ids, so its outcome figures understate reality.`;
+  const smallNote = `Rows under ${usd(table.smallTestSpend)} of their own spend collapse into one "small tests" row (expandable). Where several ads share a name, the last 4 of the ad id follows the name. Budgets show only on the row of the level that owns them.`;
 
   // Trend: spend (left axis) and submissions (right axis) by week, the configured number of weeks ending with the range's last week.
   const trendSeries = [
@@ -189,24 +207,111 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pr
         <div className="band-inner">
           <BandHeading s={MKT_SECTIONS.split} />
           <ExportBar rangeKey={key} from={from} to={to} months={ngt.months} funderName={ngt.name} />
-          <SplitCards data={cards} />
-          <div className="stat kpi reveal mkt-tables-card" data-kpi="mkt-active">
+          <div className="callout callout-info mkt-thresholds" data-mkt-thresholds={targetsSet ? "target" : "provisional"}>
+            <b>Thresholds in force{targetsSet ? "" : " (provisional)"}.</b> Cost per submission:{" "}
+            {th.accounts.map((a, i) => (
+              <span key={a.masked}>
+                {i > 0 ? " · " : ""}
+                {a.label} <b>{thresholdText(a.cps)}</b>
+              </span>
+            ))}
+            {th.accounts.length === 0 ? "no ad account in the cache yet" : ""}. Cost per won (Veteran / Army):{" "}
+            {th.accounts.map((a, i) => (
+              <span key={a.masked}>
+                {i > 0 ? " · " : ""}
+                {a.label} <b>{thresholdText(a.cpwVeteran)}</b> / <b>{thresholdText(a.cpwArmy)}</b>
+              </span>
+            ))}
+            . {targetsSet ? "Set" : "No target set yet, so every threshold is provisional: the median of the account's per-ad cost over the trailing " + n(th.trailingDays) + " days × " + th.factor + ". Set targets"}{" "}
+            under <a href="/settings?tab=targets">Settings › Marketing targets</a>; the Ask AI page&apos;s CMO can propose them. The flag and the &quot;best&quot; badges below use these, not the account average.
+          </div>
+          <SplitCards data={cards} typeRule={LEAD_TYPE_RULE_TEXT} />
+          <div className="stat kpi reveal mkt-tables-card mkt-adtable" data-kpi="mkt-active">
             <div className="kpi-head">
               <div className="kpi-head-row">
                 <div className="label">Active ads</div>
+                <span className={`pill ${flaggedCount ? "pill-warn" : "pill-ok"}`}>{n(flaggedCount)} flagged</span>
               </div>
-              <div className="kpi-sub note">Only ads Meta reports as ACTIVE · status, budget, days running, spend and what the ads produced in GHL · cheapest submission first; the three best badged, spend without a submission flagged</div>
+              <div className="kpi-sub note">
+                Only ads Meta reports as ACTIVE · the same columns as By ad and Enrollments by ad, cheapest submission first · the three best (at or under the account&apos;s threshold) badged, spend past {biz.thresholds.flagSpendMultiple}× the threshold without a submission flagged, tracking gaps badged and left unjudged
+              </div>
             </div>
-            <ActiveAdsTable data={act} rangeLabel={range.label} />
+            <AdTable
+              preset="active"
+              rows={table.active}
+              rangeLabel={range.label}
+              hookPrefix="active"
+              hooks={{ "data-mkt-active-flagged": flaggedCount }}
+              smallTestSpend={table.smallTestSpend}
+              emptyText="No ad is ACTIVE on Meta right now (or no Meta sync has completed)."
+              notes={[attributionNote, matchNote, confidenceNote, smallNote, "Won is a count of opportunities that became won in the range; revenue = won × the enrollment value for the lead type in config/marketing-business.json, never the value GHL carries on the opportunity."]}
+            />
           </div>
-          <div className="stat kpi reveal mkt-tables-card" data-kpi="mkt-enroll">
+          <div className="stat kpi reveal mkt-tables-card mkt-adtable" data-kpi="mkt-enroll">
             <div className="kpi-head">
               <div className="kpi-head-row">
                 <div className="label">Enrollments by ad</div>
+                <span className="pill pill-neutral">{n(enrollTotalWon)} of {n(table.wonElsewhere.total)} won</span>
               </div>
-              <div className="kpi-sub note">Every ad that produced at least one won in the range · won count, cost per won, revenue (won × enrollment value) and ROAS</div>
+              <div className="kpi-sub note">Every ad that produced at least one won in the range · won by type, cost per won, revenue (won × enrollment value) and ROAS · most wons first</div>
             </div>
-            <EnrollmentsTable data={enr} rangeLabel={range.label} value={cards.value} />
+            <AdTable
+              preset="enrollments"
+              rows={table.enrollments}
+              rangeLabel={range.label}
+              hookPrefix="enroll"
+              hooks={{ "data-mkt-enroll-total-won": table.wonElsewhere.total, "data-mkt-enroll-rows-won": enrollTotalWon }}
+              smallTestSpend={table.smallTestSpend}
+              emptyText="No ad produced a won in the range."
+              notes={[
+                `${n(table.wonElsewhere.total)} won in the range in all: ${n(enrollTotalWon)} from these ads, ${n(table.wonElsewhere.coarse)} from contacts known only to an ad set or campaign, ${n(table.wonElsewhere.outside)} with no Meta id (tag or source only). A won on a contact of unknown type counts as a won but earns no revenue here; the list below names them.`,
+                attributionNote,
+                confidenceNote,
+              ]}
+            />
+          </div>
+          <div className="stat kpi reveal mkt-unknown-wons" data-kpi="mkt-unknown-wons" data-mkt-unknown-wons={table.unknownWons.length}>
+            <div className="kpi-head">
+              <div>
+                <div className="kpi-title">Wons with unknown lead type</div>
+                <div className="note">
+                  Opportunities that became won in the range whose contact has no lead type: the won is in a pipeline outside Army CA and Veteran G.I. Bill, or the contact has no program opportunity and neither an army nor a veteran tag. They count as won but earn no revenue in the figures above. Fix them in GHL (move the opportunity to the program pipeline, or tag the contact); this page only lists them.
+                </div>
+              </div>
+              <span className={`pill ${table.unknownWons.length === 0 ? "pill-ok" : "pill-warn"}`}>{n(table.unknownWons.length)}</span>
+            </div>
+            {table.unknownWons.length === 0 ? (
+              <p className="note">Every won in the range has a lead type. {LEAD_TYPE_RULE_TEXT}</p>
+            ) : (
+              <div className="scroll">
+                <table className="rep-table">
+                  <thead>
+                    <tr>
+                      <th>Contact</th>
+                      <th>Won at</th>
+                      <th>Pipeline</th>
+                      <th>Tags</th>
+                      <th>Ad</th>
+                      <th>Owner</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {table.unknownWons.map((w) => (
+                      <tr key={`${w.contactId}|${w.wonAt}`}>
+                        <td className="rep-name">
+                          <b>{w.name ?? w.contactId}</b>
+                        </td>
+                        <td className="note">{fmtDateTime(new Date(w.wonAt))}</td>
+                        <td className="note">{w.pipeline}</td>
+                        <td className="note">{w.tags.length ? w.tags.join(", ") : "—"}</td>
+                        <td className="note">{w.adName ?? "no Meta id"}</td>
+                        <td className="note">{w.owner ?? "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </div>
       </section>
@@ -214,11 +319,100 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pr
       <section className="band band-light" id={MKT_SECTIONS.ngt.id}>
         <div className="band-inner">
           <BandHeading s={MKT_SECTIONS.ngt} />
-          <NgtCard ngt={ngt} />
+          <NgtCard ngt={ngt} typeRule={LEAD_TYPE_RULE_TEXT} />
         </div>
       </section>
 
-      <section className="band band-dark" id={MKT_SECTIONS.funnel.id}>
+      <section className="band band-dark" id={MKT_SECTIONS.perad.id}>
+        <div className="band-inner">
+          <BandHeading s={MKT_SECTIONS.perad} />
+          <div className="stat kpi reveal mkt-tables-card mkt-adtable" data-kpi="mkt-perad">
+            <div className="kpi-head">
+              <div className="kpi-head-row">
+                <div className="label">Funnel per ad</div>
+                <span className="pill pill-neutral">{n(gapCount)} tracking gap{gapCount === 1 ? "" : "s"} · {n(lowCount)} low confidence</span>
+              </div>
+              <div className="kpi-sub note">Leads → appointments booked → held → submissions → won, with lead→appointment, lead→submission and lost rates per ad · the same rows as By ad, most leads first</div>
+            </div>
+            <AdTable
+              preset="funnel"
+              rows={table.rows}
+              rangeLabel={range.label}
+              hookPrefix="perad"
+              smallTestSpend={table.smallTestSpend}
+              emptyText="No ad has spend or a lead in the range."
+              notes={[
+                "Appointments = appointments booked (not deleted, any status) for the ad's leads; held = those marked showed. Lost = leads whose live opportunity has status lost. Rates are of the ad's leads; a low lead→appointment rate with a normal match rate points at the leads, a normal lead→appointment rate with slow submissions points at follow-up (see Rep by ad).",
+                attributionNote,
+                matchNote,
+              ]}
+            />
+          </div>
+          <div className="stat kpi reveal mkt-tables-card" data-kpi="mkt-repad">
+            <div className="kpi-head">
+              <div className="kpi-head-row">
+                <div className="label">Rep by ad</div>
+              </div>
+              <div className="kpi-sub note">Each rep&apos;s leads from each ad and what became of them, so bad leads can be told from slow follow-up · pick a rep to filter</div>
+            </div>
+            <RepAdTable rows={repad.rows} reps={repad.reps} rangeLabel={range.label} />
+            <p className="note">
+              A lead is credited to the owner of its live program opportunity (latest updated), else to the contact&apos;s assigned user; a lead with neither sits under &quot;Unassigned&quot;. Rows add up to the ads&apos; leads. {attributionNote}
+            </p>
+          </div>
+          <div className="stat kpi reveal mkt-tables-card mkt-adtable" data-kpi="mkt-cohort">
+            <div className="kpi-head">
+              <div className="kpi-head-row">
+                <div className="label">Cohort: leads created in the range, followed to today</div>
+                <span className={`pill ${cohort.maturing ? "pill-info" : "pill-neutral"}`}>{cohort.maturing ? "still maturing" : "mature"}</span>
+              </div>
+              <div className="kpi-sub note">
+                Submissions and wons to date for the leads created in {range.label}, by ad and by type · cost per submission / won on the range&apos;s spend · trailing {n(cohort.trailingDays)}-day cost per won · submissions per $1,000 for ads under {n(cohort.newAdDays)} days old
+              </div>
+            </div>
+            <AdTable
+              preset="cohort"
+              rows={cohort.rows}
+              rangeLabel={range.label}
+              hookPrefix="cohort"
+              hooks={{ "data-mkt-cohort-maturing": cohort.maturing ? 1 : 0, "data-mkt-cohort-subs-todate": cohort.totals.submissions, "data-mkt-cohort-won-todate": cohort.totals.won }}
+              smallTestSpend={table.smallTestSpend}
+              emptyText="No ad has a lead in the range."
+              notes={[
+                `A cohort is "still maturing" while its range ended under ${n(cohort.maturingDays)} days ago: its submissions and wons to date will still rise, so its costs are upper bounds. The range's own Submissions / Won columns count events inside the range; the cohort columns follow the same leads to today.`,
+                `Trailing cost per won = the ad's spend over ${cohort.trailingText} ÷ its wons in that window, for a steadier read than one period. Submissions per $1,000 is shown for ads under ${n(cohort.newAdDays)} days old, where cost per won is not yet meaningful.`,
+                attributionNote,
+                confidenceNote,
+              ]}
+            />
+          </div>
+          <div className="stat kpi reveal mkt-tables-card mkt-adtable" data-kpi="mkt-fatigue">
+            <div className="kpi-head">
+              <div className="kpi-head-row">
+                <div className="label">Fatigue: {fatigue.windowText} vs {fatigue.priorText}</div>
+                <span className={`pill ${fatigue.rows.some((r) => r.fatigue) ? "pill-warn" : "pill-ok"}`}>{n(fatigue.rows.filter((r) => r.fatigue).length)} fatigued</span>
+              </div>
+              <div className="kpi-sub note">
+                Frequency, CTR and CPM per ad from Meta&apos;s insights (read-only) over the last {n(fatigue.windowDays)} days of the range, the CTR before, and cost per submission in each window · fatigue = frequency above {fatigue.rule.frequencyAbove} and CTR down more than {fatigue.rule.ctrDropPct}%
+              </div>
+            </div>
+            <AdTable
+              preset="fatigue"
+              rows={fatigue.rows}
+              rangeLabel={range.label}
+              hookPrefix="fatigue"
+              smallTestSpend={table.smallTestSpend}
+              emptyText="No ad had spend in the window."
+              notes={[
+                "Frequency = impressions ÷ reach over the window (Meta's daily reach summed, so it is a floor on true frequency); CTR = link clicks ÷ impressions; CPM = spend per 1,000 impressions. Cost per submission in the window = the window's spend ÷ submissions by the window's leads.",
+                attributionNote,
+              ]}
+            />
+          </div>
+        </div>
+      </section>
+
+      <section className="band band-light" id={MKT_SECTIONS.funnel.id}>
         <div className="band-inner">
           <BandHeading s={MKT_SECTIONS.funnel} />
           <KpiShell
@@ -261,37 +455,40 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pr
 
           <KpiShell
             id="mkt-byad-card"
-            className="kpi-title-xl kpi-chart-auto"
+            className="kpi-title-xl kpi-chart-auto mkt-adtable"
             title="By ad"
             subtitle={`Leads, submissions and wons by the Meta ad the contact came from (its AD ID, then Adset ID, then Campaign ID; the tag or source when it has none) · ${range.label}`}
             value={
               <div className="stat-pair">
                 <div>
-                  <div className="stat-value" data-mkt-byad-with-ad={byAd.coverage.withAdId}>
-                    {byAd.coverage.contacts > 0 ? `${Math.round((byAd.coverage.withAdId / byAd.coverage.contacts) * 100)}%` : "—"}
+                  <div className="stat-value" data-mkt-byad-with-ad={table.coverage.withAdId}>
+                    {table.coverage.contacts > 0 ? `${Math.round((table.coverage.withAdId / table.coverage.contacts) * 100)}%` : "—"}
                   </div>
-                  <div className="note">of {n(byAd.coverage.contacts)} leads carry an AD ID</div>
+                  <div className="note">of {n(table.coverage.contacts)} leads carry an AD ID</div>
                 </div>
                 <div>
-                  <div className="stat-value">{n(byAd.coverage.adsetOnly + byAd.coverage.campaignOnly)}</div>
+                  <div className="stat-value">{n(table.coverage.adsetOnly + table.coverage.campaignOnly)}</div>
                   <div className="note">ad set or campaign id only</div>
                 </div>
                 <div>
-                  <div className="stat-value">{n(byAd.coverage.none)}</div>
+                  <div className="stat-value">{n(table.coverage.none)}</div>
                   <div className="note">no Meta id (tag / source only)</div>
                 </div>
               </div>
             }
-            pill={<span className="pill pill-neutral">{n(byAd.views.ad.length)} rows</span>}
+            pill={<span className="pill pill-neutral">{n(table.views.ad.length)} rows</span>}
             goalLine={
               <span>
-                Every row adds up to the funnel: <b>{n(byAd.totals.leads)}</b> leads · <b>{n(byAd.totals.submissions)}</b> submissions · <b>{n(byAd.totals.won)}</b> won, whichever grouping is shown.
+                Every row adds up to the funnel: <b>{n(table.totals.leads)}</b> leads · <b>{n(table.totals.submissions)}</b> submissions · <b>{n(table.totals.won)}</b> won, whichever grouping is shown.
               </span>
             }
-            deltaLine={<span className="kpi-muted">GHL&apos;s Facebook lead integration fills the three ids on new leads; older leads may carry only a Campaign ID or none, and then fall back to their tag or source.</span>}
-            body={<ByAdTable views={byAd.views} rangeLabel={range.label} />}
+            deltaLine={<span className="kpi-muted">{attributionNote} GHL&apos;s Facebook lead integration fills the three ids on new leads; a lead with none falls back to its tag or source.</span>}
+            body={<AdTable preset="byad" views={table.views} rangeLabel={range.label} hookPrefix="byad" smallTestSpend={table.smallTestSpend} />}
             notes={[
-              "Spend and Meta leads are the Meta object's own figures for the range at the grouping shown; a row that is not a Meta object at that level (a contact known only to its ad set or campaign, an id Meta never sent, or the tag / source fallback) shows — rather than $0, and its spend sits under the ads above it. Cost / sub = spend ÷ submissions. Won is a count of opportunities that became won in the range, never a value.",
+              "Spend and Meta leads are the Meta object's own figures for the range at the grouping shown; a row that is not a Meta object at that level (a contact known only to its ad set or campaign, an id Meta never sent, or the tag / source fallback) shows — rather than $0, and its spend sits under the ads above it. Won is a count of opportunities that became won in the range, never a value; revenue = won × the enrollment value for the lead type.",
+              matchNote,
+              confidenceNote,
+              smallNote,
               "Page: the Facebook page named in the contact's GHL source (\"Facebook form lead (<page>)\") when the source carries one, else the page label of the ad account in config/marketing.json, marked · account.",
             ]}
           />

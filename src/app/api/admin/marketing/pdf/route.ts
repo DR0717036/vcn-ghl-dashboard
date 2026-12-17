@@ -11,7 +11,10 @@ import { NextResponse } from "next/server";
 import { fmtDateTime, fmtRangeShort, isRangeKey, resolveRange, type RangeKey } from "@/lib/dates";
 import { getState } from "@/lib/db";
 import { isDenied, requireAdminApi } from "@/lib/guard";
-import { activeAds, enrollmentsByAd, ngtData, splitCards } from "@/lib/marketing/outcomes";
+import { businessConfig } from "@/lib/marketing/business";
+import { marketingConfig } from "@/lib/marketing/config";
+import { LEAD_TYPE_RULE_TEXT } from "@/lib/marketing/leadType";
+import { adTable, hierarchy, ngtData, splitCards, thresholdText } from "@/lib/marketing/outcomes";
 import { renderMarketingPdf } from "@/lib/marketing/pdf";
 import { pdfTheme } from "@/lib/pdf/doc";
 
@@ -27,16 +30,24 @@ export async function GET(req: Request): Promise<NextResponse> {
   const now = new Date();
   const range = resolveRange(key, now, { from: sp.get("from") ?? undefined, to: sp.get("to") ?? undefined });
   const metaAsOf = getState("meta:last_ok_at");
+  const cfg = marketingConfig();
+  const biz = businessConfig();
+  const h = hierarchy();
+  const table = adTable(range, now, cfg, biz, h);
   const pdf = renderMarketingPdf({
     rangeLabel: range.label,
     rangeText: fmtRangeShort(range.start, range.end, true),
     prevText: fmtRangeShort(range.prevStart, range.prevEnd, true),
     generatedAt: fmtDateTime(now),
     metaAsOf: metaAsOf ? fmtDateTime(metaAsOf) : null,
-    cards: splitCards(range),
-    active: activeAds(range, now),
-    enrollments: enrollmentsByAd(range),
-    ngt: ngtData(now),
+    cards: splitCards(range, cfg, biz, h),
+    active: table.active,
+    enrollments: table.enrollments,
+    wonElsewhere: table.wonElsewhere,
+    thresholds: table.thresholds.accounts.map((a) => ({ account: a.label, cps: thresholdText(a.cps) })),
+    attributionNote: table.attributionNote,
+    typeRule: LEAD_TYPE_RULE_TEXT,
+    ngt: ngtData(now, cfg, biz, h),
     theme: pdfTheme(sp.get("theme"), "dark"),
   });
   const name = `marketing-${key}${key === "custom" ? `-${sp.get("from") ?? ""}-${sp.get("to") ?? ""}` : ""}.pdf`.replace(/[^a-z0-9._-]/gi, "");

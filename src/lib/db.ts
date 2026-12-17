@@ -556,6 +556,16 @@ export function getDb(): DatabaseSync {
     CREATE INDEX IF NOT EXISTS meta_insights_day ON meta_insights(level, day);
     CREATE INDEX IF NOT EXISTS meta_insights_campaign ON meta_insights(level, campaign_id, day);
   `);
+  // Marketing targets set by an admin under Settings > Marketing targets (owner request 2026-12-17; docs/DECISIONS.md #110):
+  // key = cps | cpw_veteran | cpw_army, value in dollars (NULL = cleared). The dashboard's own table; never GHL or Meta.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS marketing_targets (
+      key        TEXT PRIMARY KEY,
+      value      REAL,
+      updated_at TEXT NOT NULL,
+      updated_by TEXT
+    );
+  `);
   // Columns added after the table existed (SQLite has no ADD COLUMN IF NOT EXISTS).
   ensureColumn(db, "contacts", "email", "TEXT");
   ensureColumn(db, "contacts", "phone", "TEXT");

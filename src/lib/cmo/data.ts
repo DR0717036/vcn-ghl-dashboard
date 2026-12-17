@@ -1,23 +1,26 @@
 // The live numbers the CMO mode sees (owner request 2026-12-16;
-// docs/DECISIONS.md #109): the same functions the Marketing page renders
-// (split cards, active ads, enrollments by ad, NGT, the By ad table) plus
-// the rep funnel (submissions → won → lost per rep), shaped for
-// src/lib/cmo/context.ts. Reads the local cache only; never GHL or Meta.
+// docs/DECISIONS.md #109, #110): the same functions the Marketing page
+// renders (split cards, the unified ad rows behind By ad / Active ads /
+// Enrollments by ad, the cohort and fatigue views, NGT) plus the rep funnel
+// (submissions → won → lost per rep), the thresholds in force and the
+// economics, shaped for src/lib/cmo/context.ts. Reads the local cache only;
+// never GHL or Meta.
 
 import { fmtDateTime, fmtRangeShort, nyDayKey, type DateRange } from "@/lib/dates";
 import { getDb, getState, lastSuccessfulSync } from "@/lib/db";
 import { goalFor } from "@/lib/goals";
 import { mappingConfig } from "@/lib/mapping-config";
 import { businessConfig } from "@/lib/marketing/business";
-import { byAdData } from "@/lib/marketing/byAd";
 import { marketingConfig } from "@/lib/marketing/config";
-import { activeAds, enrollmentsByAd, ngtData, splitCards, type AccountCard } from "@/lib/marketing/outcomes";
+import { LEAD_TYPE_RULE_TEXT } from "@/lib/marketing/leadType";
+import { adTable, cohortByAd, fatigueByAd, hierarchy, ngtData, splitCards, thresholdText, unknownTypeSpend, type AccountCard } from "@/lib/marketing/outcomes";
 import { type SideFigures, type SideMetrics } from "@/lib/marketing/split";
+import type { AdTableRow } from "@/lib/marketing/tableRows";
 import { wonEventsBetween } from "@/lib/commission";
 import { activeReps, monthlyQuotaFor, repSettingsOn, type Rep } from "@/lib/reps";
 import { submissionLedger } from "@/lib/submissions";
 import { CORE_SYNC_KIND } from "@/lib/sync/core";
-import type { CmoAdRow, CmoCard, CmoLiveInput, CmoRepRow, SideNums } from "./context";
+import type { CmoAdRow, CmoCard, CmoCohortRow, CmoFatigueRow, CmoLiveInput, CmoRepRow, SideNums } from "./context";
 
 const side = (f: SideFigures, m: SideMetrics): SideNums => ({ spend: f.spend, leads: f.leads, submissions: f.submissions, won: f.won, lost: f.lost, revenue: f.revenue, cpl: m.cpl, cps: m.cps, cpw: m.cpw, roas: m.roas });
 
@@ -28,6 +31,7 @@ function card(c: AccountCard): CmoCard {
     army: side(c.split.army, c.metrics.army),
     veteran: side(c.split.veteran, c.metrics.veteran),
     unattributed: side(c.split.unattributed, { cpl: null, cps: null, cpw: null, roas: null }),
+    unattributedSplit: { adsWithNoGhlLeads: c.split.noLeadSpend, leadsOfUnknownType: unknownTypeSpend(c.split) },
     total: side(c.split.total, c.metrics.total),
     priorTotal: side(c.prev.total, c.prevMetrics.total),
   };
@@ -91,123 +95,113 @@ export function repFunnel(range: DateRange): CmoRepRow[] {
 
 const FUNNEL_DEFINITIONS: Record<string, string> = {
   leads: "Contacts created in the range (by contact id). A lead belongs to an ad when the contact carries that ad's AD ID (Adset ID, then Campaign ID, when the AD ID is missing); a contact with no Meta id is outside the ad tables and the account cards but inside the funnel totals.",
-  leadType: "army = contact tagged 'army'; veteran = contact tagged 'veteran'; unknown = neither (a contact tagged both counts as unknown).",
-  spendSplit: "Each ad's spend is divided in the proportion of its GHL leads by type; the unknown leads' share, and all of an ad's spend when it has no lead, is 'unattributed'. Ad sets, campaigns, accounts and All accounts are sums of their ads.",
+  leadType: LEAD_TYPE_RULE_TEXT,
+  spendSplit: "Each ad's spend is divided in the proportion of its GHL leads by type; the unknown leads' share, and all of an ad's spend when it has no GHL lead, is 'unattributed' (the cards report the two parts separately). Ad sets, campaigns, accounts and All accounts are sums of their ads. Revenue per won follows the same type rule, so spend and revenue are split the same way.",
   submissions: "The first entry per contact into CA 101 Submitted (Army CA) or an IAU App Submitted stage (Veteran G.I. Bill) inside the range, credited to the opportunity owner at the time.",
   won: "The first time an opportunity in a program pipeline reached status won inside the range (a count, by opportunity id).",
   lost: "A lead created in the range whose live opportunity (program pipelines first, latest updated) has status lost.",
+  appointments: "appointments = appointments booked (not deleted, any status) for the leads in the row; held = those marked showed.",
   costPer: "cost per lead / submission / won = that side's spend divided by its count; null when the side has no spend or no count.",
   revenue: "won x the dollars VCN earns per won for the lead type (dollarsPerWon); unknown-type wons earn nothing here. ROAS = revenue / spend.",
-  activeAds: "Only ads Meta reports with effective_status ACTIVE; best = the three cheapest submissions; flagged = spend above twice the account's average cost per submission with no submission.",
-  priorPeriod: "The comparable previous period: the same elapsed portion of the period before (e.g. Dec 1-16 vs Nov 1-16).",
-  ngt: "Spend funded = every connected ad account's ad-level spend since the funder's first day; the Veteran share is the Veteran part of the spend split; 'not NGT-earning' = Army + unattributed.",
+  matchRate: "matchRate = GHL leads carrying the ad's id ÷ Meta's own lead count for the ad. trackingGap = true when it is under the cutoff (thresholds.trackingGapBelow): the ad's leads are not reaching GHL with their ids, so its outcome figures understate reality and it carries no flagged/best verdict. Hold such an ad; do not cut or scale it on its outcome numbers.",
+  confidence: "confidence = 'low' when the ad has fewer submissions or fewer wons than thresholds.confidence asks for; treat low-confidence costs as weak evidence and say so whenever you use them.",
+  attribution: "Per-ad attribution is complete only from attribution.completeFrom; earlier leads arrived via Zapier or manual upload without ad ids, so per-ad figures before that date are incomplete, not a tracking failure.",
+  activeAds: "Only ads Meta reports with effective_status ACTIVE; best = the three cheapest submissions at or under the account's cost-per-submission threshold (no tracking gap); flagged = no submission with spend above thresholds.flagSpendMultiple x that threshold (no tracking gap).",
+  targets: "targets.perAccount gives the cost-per-submission and cost-per-won threshold in force per account: the admin's target when set (source 'target'), else the provisional value = the trailing median per ad x the factor (source 'provisional'), else none. Judge costs against these; call a provisional threshold provisional.",
+  cohort: "cohort = the leads created in the range, followed to today: their submissions and wons to date (not only inside the range), cost per submission / won on the range's spend, the ad's trailing cost per won, and submissions per $1,000 for ads younger than the new-ad limit. maturing = true means the cohort is under the maturing age and its figures will still rise.",
+  fatigue: "fatigue rows compare the last window (thresholds.fatigue.windowDays) with the window before, per ad: frequency, CTR, CPM and cost per submission in each; fatigue = true when frequency is above the limit and CTR fell more than the cutoff.",
+  priorPeriod: "The comparable previous period: the same elapsed portion of the period before (e.g. Dec 1-16 vs Nov 1-16). On a range still in progress the won, revenue and ROAS changes are early.",
+  ngt: "Spend funded = every connected ad account's ad-level spend since the funder's first day; the Veteran share is the Veteran part of the spend split; 'not NGT-earning' = Army + unattributed. ngt.earnings = Veteran won x the funder's earnings per Veteran won; ngt.earningsRoas = that ÷ all spend funded (the funder pays for all of it).",
 };
+
+function toAd(r: AdTableRow): CmoAdRow {
+  return {
+    ad: r.name,
+    adId: r.id,
+    startDay: r.startDay,
+    adset: r.adsetName,
+    campaign: r.campaignName,
+    account: r.accountLabel ?? r.page ?? "—",
+    status: r.status,
+    budget: r.budget,
+    daysRunning: r.daysRunning,
+    spend: r.spend ?? 0,
+    metaLeads: r.metaLeads,
+    leads: r.leads,
+    matchRate: r.matchRate,
+    trackingGap: r.trackingGap,
+    army: r.army,
+    veteran: r.veteran,
+    unknown: r.unknown,
+    appointments: r.appointments,
+    held: r.held,
+    submissions: r.submissions,
+    won: r.won,
+    wonArmy: r.wonArmy,
+    wonVeteran: r.wonVeteran,
+    wonUnknown: r.wonUnknown,
+    lost: r.lost,
+    cps: r.cps,
+    cpw: r.cpw,
+    revenue: r.revenue,
+    roas: r.roas,
+    confidence: r.confidence,
+    vsThreshold: r.vsTarget,
+    best: r.best,
+    flagged: r.flagged ? r.flagReason : null,
+  };
+}
 
 /** Everything the CMO sees for a range. */
 export function cmoLiveInput(range: DateRange, now: Date = new Date()): CmoLiveInput {
   const cfg = marketingConfig();
   const biz = businessConfig();
-  const cards = splitCards(range, cfg, biz);
-  const act = activeAds(range, now, cfg, biz);
-  const enr = enrollmentsByAd(range, cfg, biz);
-  const ngt = ngtData(now, cfg, biz);
-  const byAd = byAdData(range, cfg);
+  const h = hierarchy();
+  const cards = splitCards(range, cfg, biz, h);
+  const table = adTable(range, now, cfg, biz, h);
+  const cohort = cohortByAd(range, now, table, cfg, biz, h);
+  const fatigue = fatigueByAd(range, now, table, cfg, biz, h);
+  const ngt = ngtData(now, cfg, biz, h);
   const metaAsOf = getState("meta:last_ok_at");
   const ghl = lastSuccessfulSync(CORE_SYNC_KIND);
-  const budget = (r: { dailyBudget: number | null; lifetimeBudget: number | null; budgetFrom: "adset" | "campaign" | null }): string | null =>
-    r.dailyBudget !== null ? `$${r.dailyBudget}/day${r.budgetFrom === "campaign" ? " (campaign budget)" : ""}` : r.lifetimeBudget !== null ? `$${r.lifetimeBudget} lifetime${r.budgetFrom === "campaign" ? " (campaign budget)" : ""}` : null;
-  const activeRows: CmoAdRow[] = act.rows.map((r) => ({
-    ad: r.name,
-    adset: r.adsetName,
-    campaign: r.campaignName,
-    account: r.accountLabel,
-    status: r.status,
-    budget: budget(r),
-    daysRunning: r.daysRunning,
-    spend: r.spend,
-    metaLeads: null,
-    leads: r.leads,
-    army: r.army,
-    veteran: r.veteran,
-    unknown: r.unknown,
-    submissions: r.submissions,
-    won: r.won,
-    cps: r.cps,
-    cpw: r.cpw,
-    revenue: null,
-    roas: null,
-    best: r.best,
-    flagged: r.flagged ? r.flagReason : null,
-  }));
-  const enrRows: CmoAdRow[] = enr.rows.map((r) => ({
-    ad: r.name,
-    adset: r.adsetName,
-    campaign: r.campaignName,
-    account: r.accountLabel,
-    status: r.status,
-    budget: null,
-    daysRunning: null,
-    spend: r.spend,
-    metaLeads: null,
-    leads: 0,
-    army: r.wonArmy,
-    veteran: r.wonVeteran,
-    unknown: r.wonUnknown,
-    submissions: 0,
-    won: r.won,
-    cps: null,
-    cpw: r.cpw,
-    revenue: r.revenue,
-    roas: r.roas,
-    best: null,
-    flagged: null,
-  }));
-  const adRows: CmoAdRow[] = byAd.views.ad
+  const adRows: CmoAdRow[] = table.views.ad
     .filter((r) => r.level === "ad" || r.leads > 0 || (r.spend ?? 0) > 0)
-    .map((r) => ({
-      ad: r.level === "ad" ? r.name : `${r.name} (${r.level === "group" ? "no Meta id on the contact; tag/source only" : `known only to its ${r.level}`})`,
-      adset: r.adsetName,
-      campaign: r.campaignName ?? r.groupLabel,
-      account: r.page ?? "—",
-      status: null,
-      budget: null,
-      daysRunning: null,
-      spend: r.spend ?? 0,
-      metaLeads: r.metaLeads,
-      leads: r.leads,
-      army: 0,
-      veteran: 0,
-      unknown: 0,
-      submissions: r.submissions,
-      won: r.won,
-      cps: r.cps,
-      cpw: r.won > 0 && (r.spend ?? 0) > 0 ? (r.spend ?? 0) / r.won : null,
-      revenue: null,
-      roas: null,
-      best: null,
-      flagged: null,
-    }));
+    .map((r) => ({ ...toAd(r), ad: r.level === "ad" ? r.name : `${r.name} (${r.level === "group" ? "no Meta id on the contact; tag/source only" : `known only to its ${r.level}`})` }));
+  const cohortRows: CmoCohortRow[] = cohort.rows.map((r) => ({ ...toAd(r), cohortSubmissions: r.cohortSubmissions ?? 0, cohortWon: r.cohortWon ?? 0, cohortWonArmy: r.cohortWonArmy ?? 0, cohortWonVeteran: r.cohortWonVeteran ?? 0, cohortWonUnknown: r.cohortWonUnknown ?? 0, cpsCohort: r.cps, cpwCohort: r.cpw, cpwTrailing: r.cpwTrailing ?? null, subsPerThousand: r.subsPerThousand ?? null, maturing: Boolean(r.maturing) }));
+  const fatigueRows: CmoFatigueRow[] = fatigue.rows.map((r) => ({ ...toAd(r), spendWindow: r.spendWindow ?? 0, frequency: r.frequency ?? null, ctr: r.ctr ?? null, ctrPrior: r.ctrPrior ?? null, cpm: r.cpm ?? null, cpsWindow: r.cpsWindow ?? null, cpsPrior: r.cpsPrior ?? null, fatigue: Boolean(r.fatigue) }));
   const all = cards.all;
   return {
     generatedAt: fmtDateTime(now),
-    range: { key: range.key, label: range.label, text: fmtRangeShort(range.start, range.end, true), priorText: fmtRangeShort(range.prevStart, range.prevEnd, true) },
+    range: { key: range.key, label: range.label, text: fmtRangeShort(range.start, range.end, true), priorText: fmtRangeShort(range.prevStart, range.prevEnd, true), partial: range.partial },
     metaAsOf: metaAsOf ? fmtDateTime(metaAsOf) : null,
     ghlAsOf: ghl?.finished_at ? fmtDateTime(ghl.finished_at) : null,
     value: { army: biz.enrollmentValue.army, veteran: biz.enrollmentValue.veteran },
-    funder: { name: biz.funder.name, since: biz.funder.since, covers: biz.funder.covers, earnsFrom: biz.funder.earnsFrom },
+    funder: { name: biz.funder.name, since: biz.funder.since, covers: biz.funder.covers, earnsFrom: biz.funder.earnsFrom, earnsPerVeteranWon: biz.funder.earnsPerWon.veteran },
+    economics: { repCommissionPerWon: biz.economics.repCommissionPerWon, vcnPerWon: biz.enrollmentValue, funderEarnsPerVeteranWon: biz.funder.earnsPerWon.veteran },
+    attribution: { completeFrom: biz.attributionCompleteFrom, note: table.attributionNote, typeRule: LEAD_TYPE_RULE_TEXT },
+    thresholds: biz.thresholds,
+    targets: {
+      set: { cps: table.thresholds.targets.cps, cpwVeteran: table.thresholds.targets.cpwVeteran, cpwArmy: table.thresholds.targets.cpwArmy, updatedAt: table.thresholds.targets.updatedAt },
+      perAccount: table.thresholds.accounts.map((a) => ({ account: a.label, cps: a.cps.value, cpsSource: a.cps.source, cpsText: thresholdText(a.cps), cpwVeteran: a.cpwVeteran.value, cpwVeteranSource: a.cpwVeteran.source, cpwArmy: a.cpwArmy.value, cpwArmySource: a.cpwArmy.source, trailingMedians: a.medians, trailingWindow: a.windowText })),
+    },
     cards: [...cards.accounts.map(card), { ...card(all), account: "All accounts" }],
     outsideTheCards: { ...cards.outside, note: "Leads, submissions, won and lost in the range on contacts with no Meta ad id (tag or source only): in the funnel totals, outside the ad tables and the cards, no share of spend." },
-    leadTypesInRange: { army: cards.coverage.army, veteran: cards.coverage.veteran, unknown: cards.coverage.unknown, taggedBoth: cards.coverage.taggedBoth },
+    leadTypesInRange: { army: cards.coverage.army, veteran: cards.coverage.veteran, unknown: cards.coverage.unknown, taggedBoth: cards.coverage.taggedBoth, byPipeline: cards.coverage.byPipeline, byTags: cards.coverage.byTags, untyped: cards.coverage.untyped },
     ads: adRows,
-    activeAds: activeRows,
-    accountAvgCps: act.accountAvgCps.map((a) => ({ account: a.label, avgCps: a.avgCps, spend: a.spend, submissions: a.submissions })),
-    enrollmentsByAd: enrRows,
+    activeAds: table.active.map(toAd),
+    enrollmentsByAd: table.enrollments.map(toAd),
+    unknownTypeWons: table.unknownWons.map((w) => ({ name: w.name, wonAt: w.wonAt, pipeline: w.pipeline, tags: w.tags, ad: w.adName, owner: w.owner })),
+    cohort: { maturing: cohort.maturing, maturingDays: cohort.maturingDays, newAdDays: cohort.newAdDays, trailingWindow: cohort.trailingText, totals: cohort.totals, rows: cohortRows },
+    fatigue: { windowDays: fatigue.windowDays, window: fatigue.windowText, priorWindow: fatigue.priorText, rows: fatigueRows },
     ngt: {
       totalSpendFunded: ngt.total.total.spend,
       veteranShare: ngt.veteranShare,
       veteran: side(ngt.total.veteran, ngt.metrics.veteran),
       notEarningSpend: ngt.notEarningSpend,
-      months: ngt.months.map((m) => ({ month: m.label, partial: m.partial, spend: m.split.total.spend, veteranSpend: m.split.veteran.spend, veteranLeads: m.split.veteran.leads, veteranSubmissions: m.split.veteran.submissions, veteranWon: m.split.veteran.won, costPerVeteranWon: m.metrics.veteran.cpw, notEarning: m.split.army.spend + m.split.unattributed.spend })),
+      earnsPerVeteranWon: ngt.earnsPerWon,
+      earnings: ngt.earnings,
+      earningsRoas: ngt.earningsRoas,
+      months: ngt.months.map((m) => ({ month: m.label, partial: m.partial, spend: m.split.total.spend, veteranSpend: m.split.veteran.spend, veteranLeads: m.split.veteran.leads, veteranSubmissions: m.split.veteran.submissions, veteranWon: m.split.veteran.won, costPerVeteranWon: m.metrics.veteran.cpw, earnings: m.earnings, earningsRoas: m.earningsRoas, vcnVeteranRevenue: m.split.veteran.revenue, notEarning: m.split.army.spend + m.split.unattributed.spend })),
     },
     reps: repFunnel(range),
     funnelDefinitions: FUNNEL_DEFINITIONS,

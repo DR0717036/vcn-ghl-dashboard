@@ -1,7 +1,7 @@
 // Per-ad attribution: which Meta ad, ad set or campaign a GHL contact came
 // from (owner request 2026-12-16; docs/DECISIONS.md #107). Pure, no imports,
 // so tests/ad-attribution.test.mjs can load it directly; the cache reads and
-// the page rows are in src/lib/marketing/byAd.ts.
+// the page rows are in src/lib/marketing/outcomes.ts (adTable).
 //
 // The join: the contact's AD ID first, then its Adset ID, then its Campaign
 // ID (the first non-empty id wins, whether or not the Meta cache knows it);
