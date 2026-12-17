@@ -55,8 +55,6 @@ export default function FunnelTable({ groups, mapped, accounts, unmapped, rangeQ
               <th className="num">Cost / sub</th>
               <th className="num">Enrolled</th>
               <th className="num">Cost / enroll</th>
-              <th className="num">Opp. Value</th>
-              <th className="num">ROAS</th>
               <th className="num">Subs / $1k</th>
             </tr>
           </thead>
@@ -64,7 +62,7 @@ export default function FunnelTable({ groups, mapped, accounts, unmapped, rangeQ
             {rows.map((g) => {
               const total = g.key === "mapped";
               return (
-                <tr key={g.key} className={total ? "rep-total" : undefined} data-mkt-group={g.key} data-mkt-g-spend={g.meta.spend.toFixed(2)} data-mkt-g-leads={g.ghl.leads} data-mkt-g-appts={g.ghl.appointments} data-mkt-g-subs={g.ghl.submissions} data-mkt-g-won={g.ghl.enrollments} data-mkt-g-value={g.ghl.oppValue.toFixed(2)}>
+                <tr key={g.key} className={total ? "rep-total" : undefined} data-mkt-group={g.key} data-mkt-g-spend={g.meta.spend.toFixed(2)} data-mkt-g-leads={g.ghl.leads} data-mkt-g-appts={g.ghl.appointments} data-mkt-g-subs={g.ghl.submissions} data-mkt-g-won={g.ghl.enrollments}>
                   <td className="rep-name">
                     <b>{g.label}</b>
                     {g.mapped && !total ? <span className="note"> · {n(g.campaigns)} Meta campaign{g.campaigns === 1 ? "" : "s"} with spend</span> : null}
@@ -81,8 +79,6 @@ export default function FunnelTable({ groups, mapped, accounts, unmapped, rangeQ
                   <td className="num">{g.mapped ? money(g.cps) : "—"}</td>
                   {cell("won", g, g.ghl.enrollments, rangeQuery, rangeLabel, "data-mkt-cell-won")}
                   <td className="num">{g.mapped ? money(g.cpe) : "—"}</td>
-                  <td className="num">{usd(g.ghl.oppValue)}</td>
-                  <td className="num">{g.mapped ? (g.roas === null ? "—" : `${g.roas.toFixed(2)}×`) : "—"}</td>
                   <td className="num">{g.mapped ? (g.subsPer1k === null ? "—" : g.subsPer1k.toFixed(1)) : "—"}</td>
                 </tr>
               );
@@ -91,8 +87,7 @@ export default function FunnelTable({ groups, mapped, accounts, unmapped, rangeQ
         </table>
       </div>
       <p className="note">
-        Spend and Leads (Meta) come from Meta; every other count is GHL&apos;s own figure for the range, filtered by the contact&apos;s campaign (tag or source). Cost / lead uses Meta leads. Opp. Value is the Opportunity Value on the enrollments at the won
-        event, not revenue. ROAS = Opp. Value ÷ spend. Subs / $1k = submissions per $1,000 of spend. A campaign marked &quot;no ad account connected&quot; has GHL contacts but no Meta campaigns mapped to it, so it has no spend or cost and is left out of
+        Spend and Leads (Meta) come from Meta; every other count is GHL&apos;s own figure for the range, filtered by the contact&apos;s campaign (tag or source). Cost / lead uses Meta leads. Subs / $1k = submissions per $1,000 of spend. A campaign marked &quot;no ad account connected&quot; has GHL contacts but no Meta campaigns mapped to it, so it has no spend or cost and is left out of
         the mapped total.
       </p>
       <div className="label kpi-notes-title">By page (ad account)</div>

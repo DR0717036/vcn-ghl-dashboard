@@ -2201,3 +2201,25 @@ the build brief. Newest at the bottom. Each entry has the date it was decided.
     leads plus the placement counts equal the funnel, and that the page's
     attribution hooks and placement counts equal the functions; cards +
     Unplaced = funnel totals as before.
+
+112. **No "Opportunity Value" anywhere on the Marketing surfaces (owner request
+    2026-12-17).** The first Marketing build (decision #104) carried an
+    Overview tile "ROAS on Opportunity Value" (the value GHL recorded on the
+    enrollments at the won event, divided by spend) and, in the Funnel by
+    campaign table, an "Opp. Value" column with a ROAS column beside it; the
+    emails' Marketing section repeated the ratio under the cost-per-enrollment
+    tile. Since decision #108 every Marketing dollar figure is revenue from
+    the enrollment values in config/marketing-business.json, and the owner's
+    rule for the Marketing work is "never show Opportunity Value anywhere
+    new", so the leftovers are gone: the tile, the two columns and the email
+    mention are removed, and nothing computes them any more (GhlTotals has no
+    value field; the group rows have no roas). Nothing on the Marketing page,
+    in the Marketing PDF (either theme), in the NGT monthly PDF or in the
+    Marketing section of either email says "Opportunity Value", and the new
+    tests/no-opportunity-value-marketing.test.mjs (needs the dev server)
+    asserts exactly that, case-insensitively, for two page ranges, both PDF
+    themes, the NGT PDF and the Marketing section of both emails in HTML and
+    text. The sales sections of the emails and the sales dashboard keep the
+    label, as the brief requires for every GHL dollar amount. The ROAS that
+    remains on the Marketing page is revenue ÷ spend on the account cards,
+    the enrollments table and the NGT section.

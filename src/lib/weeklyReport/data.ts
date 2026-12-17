@@ -170,7 +170,6 @@ export interface MarketingReport {
   prevSubmissions: number;
   enrollments: number;
   prevEnrollments: number;
-  oppValue: number;
   commission: number;
   cpl: number | null;
   prevCpl: number | null;
@@ -178,7 +177,6 @@ export interface MarketingReport {
   prevCps: number | null;
   cpe: number | null;
   prevCpe: number | null;
-  roas: number | null;
   groups: { label: string; spend: number; metaLeads: number; ghlLeads: number; appointments: number; submissions: number; enrollments: number; cpl: number | null; cps: number | null; cpe: number | null }[];
   unmapped: { name: string; spend: number }[];
   /** The Meta side by ad account (Facebook page); GHL outcomes are not split by page. */
@@ -644,7 +642,6 @@ export function buildWeeklyReport(weekStart: Date, now: Date): WeeklyReportData 
     prevSubmissions: mktPrev.mapped.ghl.submissions,
     enrollments: mktNow.mapped.ghl.enrollments,
     prevEnrollments: mktPrev.mapped.ghl.enrollments,
-    oppValue: mktNow.mapped.ghl.oppValue,
     commission: mktNow.mapped.ghl.commission,
     cpl: mktNow.mapped.cpl,
     prevCpl: mktPrev.mapped.cpl,
@@ -652,7 +649,6 @@ export function buildWeeklyReport(weekStart: Date, now: Date): WeeklyReportData 
     prevCps: mktPrev.mapped.cps,
     cpe: mktNow.mapped.cpe,
     prevCpe: mktPrev.mapped.cpe,
-    roas: mktNow.mapped.roas,
     groups: mktNow.rows.filter((g) => g.mapped).map((g) => ({ label: g.label, spend: g.meta.spend, metaLeads: g.meta.leads, ghlLeads: g.ghl.leads, appointments: g.ghl.appointments, submissions: g.ghl.submissions, enrollments: g.ghl.enrollments, cpl: g.cpl, cps: g.cps, cpe: g.cpe })),
     unmapped: mktNow.unmapped.map((u) => ({ name: u.name, spend: u.spend })),
     pages: mktNow.accounts.map((a) => {

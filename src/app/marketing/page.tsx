@@ -54,7 +54,7 @@ type Search = Record<string, string | string[] | undefined>;
 const first = (v: string | string[] | undefined): string | undefined => (Array.isArray(v) ? v[0] : v);
 
 const MKT_SECTIONS: Record<string, Section> = {
-  overview: { id: "mkt-overview", name: "Overview", desc: "Spend, leads, cost per step, ROAS and true cost", icon: "marketing" },
+  overview: { id: "mkt-overview", name: "Overview", desc: "Spend, leads, cost per step and true cost", icon: "marketing" },
   split: { id: "mkt-split", name: "Army vs Veteran by account", desc: "Spend split by lead outcome share · active ads · enrollments by ad · PDF exports", icon: "won" },
   ngt: { id: "mkt-ngt-band", name: "NGT · funder", desc: "Spend funded since the funder's first day, the Veteran share and NGT's return", icon: "invoices" },
   perad: { id: "mkt-perad", name: "Per-ad detail", desc: "Funnel per ad · rep by ad · cohort to date · fatigue", icon: "activity" },

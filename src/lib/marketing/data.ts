@@ -143,10 +143,9 @@ export interface GhlTotals {
   appointments: number;
   submissions: number;
   enrollments: number;
-  oppValue: number;
   commission: number;
 }
-const emptyGhl = (): GhlTotals => ({ leads: 0, appointments: 0, submissions: 0, enrollments: 0, oppValue: 0, commission: 0 });
+const emptyGhl = (): GhlTotals => ({ leads: 0, appointments: 0, submissions: 0, enrollments: 0, commission: 0 });
 
 type ContactLite = { id: string; tags: string | null; source: string | null };
 function groupOfContact(c: ContactLite | undefined, cfg: MarketingConfig): string {
@@ -179,7 +178,7 @@ export interface GhlByGroup {
   commissionNote: string;
 }
 
-/** Every GHL figure by group for [start, end): leads created, appointments booked, submissions, enrollments and Opportunity Value, plus the reps' commission shared by their events. */
+/** Every GHL figure by group for [start, end): leads created, appointments booked, submissions and enrollments, plus the reps' commission shared by their events. */
 export function ghlByGroup(start: Date, end: Date, cfg: MarketingConfig = marketingConfig()): GhlByGroup {
   const db = getDb();
   const s = start.toISOString();
@@ -233,7 +232,6 @@ export function ghlByGroup(start: Date, end: Date, cfg: MarketingConfig = market
     const k = groupOf(w.contactId);
     const t = get(k);
     t.enrollments += 1;
-    t.oppValue += w.value ?? 0;
     bump(wonsByRep, w.userId, k);
   }
   // commission: each rep's estimate for the range, shared across groups in proportion to the rep's paying events in each
@@ -290,7 +288,6 @@ export interface GroupRow {
   cps: number | null;
   cpe: number | null;
   cpeTrue: number | null;
-  roas: number | null;
   subsPer1k: number | null;
 }
 
@@ -429,7 +426,6 @@ function groupRow(key: string, label: string, mapped: boolean, campaigns: number
     cps: meta.spend > 0 ? div(meta.spend, ghl.submissions) : null,
     cpe: meta.spend > 0 ? div(meta.spend, ghl.enrollments) : null,
     cpeTrue: trueCost > 0 ? div(trueCost, ghl.enrollments) : null,
-    roas: div(ghl.oppValue, meta.spend),
     subsPer1k: meta.spend > 0 ? (ghl.submissions * 1000) / meta.spend : null,
   };
 }
@@ -486,7 +482,6 @@ export function groupsFor(start: Date, end: Date, cfg: MarketingConfig = marketi
     mappedGhl.appointments += r.ghl.appointments;
     mappedGhl.submissions += r.ghl.submissions;
     mappedGhl.enrollments += r.ghl.enrollments;
-    mappedGhl.oppValue += r.ghl.oppValue;
     mappedGhl.commission += r.ghl.commission;
   }
   const mapped = groupRow("mapped", "All mapped campaigns", true, rows.filter((x) => x.mapped).reduce((s, x) => s + x.campaigns, 0), mappedMeta, mappedGhl);
@@ -498,7 +493,6 @@ export function groupsFor(start: Date, end: Date, cfg: MarketingConfig = marketi
     allGhl.appointments += r.ghl.appointments;
     allGhl.submissions += r.ghl.submissions;
     allGhl.enrollments += r.ghl.enrollments;
-    allGhl.oppValue += r.ghl.oppValue;
     allGhl.commission += r.ghl.commission;
   }
   const all = { ...allGhl, spend: mappedMeta.spend + unmappedMeta.spend, metaLeads: mappedMeta.leads + unmappedMeta.leads };
@@ -717,17 +711,6 @@ export function computeMarketing(range: DateRange, now: Date, alerts: MarketingA
       breakdown: mappedRows.map((r) => ({ label: r.label, value: `${n(r.ghl.enrollments)} won · ${money(r.cpe)}` })),
       notes: ["Enrollments — opportunities that became won (status = won, first transition per opportunity id) in the range in the Army CA or Veteran G.I. Bill pipeline, the contact attributed by tag or source."],
       drill: { which: "won", group: "mapped" },
-    },
-    {
-      key: "roas",
-      title: "ROAS on Opportunity Value",
-      subtitle: "Opportunity Value of enrollments ÷ spend",
-      format: "ratio",
-      value: m.roas,
-      unavailableReason: noSpend,
-      prev: p.roas,
-      breakdown: [{ label: "Opportunity Value (won in period)", value: usd(m.ghl.oppValue) }, ...mappedRows.map((r) => ({ label: r.label, value: `${usd(r.ghl.oppValue)} · ${r.roas === null ? "—" : `${r.roas.toFixed(2)}×`}` }))],
-      notes: ["ROAS — the Opportunity Value recorded on the enrollments at the won event, divided by spend. Opportunity Value is the value GHL carries on the opportunity: not revenue, cash, or commission."],
     },
     {
       key: "trueCost",

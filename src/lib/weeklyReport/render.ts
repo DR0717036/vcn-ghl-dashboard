@@ -546,7 +546,7 @@ function marketingHtml(m: MarketingReport): string {
     ],
     [
       tileBox("Cost per submission", money(m.cps), changePillFor("usd", m.cps, m.prevCps, true), `${n(m.submissions)} submissions (${n(m.prevSubmissions)} the week before) · ${money(m.prevCps)} then`),
-      tileBox("Cost per enrollment", money(m.cpe), changePillFor("usd", m.cpe, m.prevCpe, true), `${n(m.enrollments)} enrollments (${n(m.prevEnrollments)} the week before) · ROAS on Opportunity Value ${m.roas === null ? "—" : m.roas.toFixed(2) + "×"}`),
+      tileBox("Cost per enrollment", money(m.cpe), changePillFor("usd", m.cpe, m.prevCpe, true), `${n(m.enrollments)} enrollments (${n(m.prevEnrollments)} the week before)`),
     ],
   ]);
   const rows = table(
@@ -567,7 +567,7 @@ function marketingHtml(m: MarketingReport): string {
   const unmapped = m.unmapped.length ? note(`Unmapped Meta campaigns with spend this week (left out of every figure above): ${m.unmapped.map((u) => `${esc(u.name)} (${fmtValue("usd", u.spend)})`).join(", ")}. Add a name pattern in config/marketing.json to include them.`) : "";
   const shownAlerts = m.alerts.filter((a) => a.label !== "Unmapped campaigns"); // the note above already lists them
   const alerts = shownAlerts.length ? `<div style="margin-top:12px">${flagCards(shownAlerts.map((a) => ({ level: a.level, label: a.label, text: a.text })))}</div>` : "";
-  return tiles + rows + pages + unmapped + alerts + note(`Spend and Leads (Meta) come from Meta's daily insights for the campaigns mapped in config/marketing.json; every other figure is GHL's own count for the week, attributed to a campaign by the contact's tag or source. Costs are spend ÷ the GHL count. Opportunity Value is the value on the won opportunities, never revenue. True cost including estimated rep commission (${fmtValue("usd", m.spend + m.commission)}) is on the Marketing page. Meta data as of ${fmtDateTime(m.asOf)}.`);
+  return tiles + rows + pages + unmapped + alerts + note(`Spend and Leads (Meta) come from Meta's daily insights for the campaigns mapped in config/marketing.json; every other figure is GHL's own count for the week, attributed to a campaign by the contact's tag or source. Costs are spend ÷ the GHL count. True cost including estimated rep commission (${fmtValue("usd", m.spend + m.commission)}) is on the Marketing page. Meta data as of ${fmtDateTime(m.asOf)}.`);
 }
 
 function flagCards(flags: Flag[]): string {
@@ -968,7 +968,7 @@ export function renderText(d: WeeklyReportData, narrative: Narrative | null): st
   else {
     const m = d.marketing;
     const money = (v: number | null) => (v === null ? "—" : fmtValue("usd", v));
-    out.push(`Spend ${fmtValue("usd", m.spend)} (week before ${fmtValue("usd", m.prevSpend)}) · leads ${n(m.metaLeads)} Meta / ${n(m.ghlLeads)} GHL · cost per Meta lead ${money(m.cpl)} · ${n(m.submissions)} submissions at ${money(m.cps)} each · ${n(m.enrollments)} enrollments at ${money(m.cpe)} each · ROAS on Opportunity Value ${m.roas === null ? "—" : m.roas.toFixed(2) + "×"}`);
+    out.push(`Spend ${fmtValue("usd", m.spend)} (week before ${fmtValue("usd", m.prevSpend)}) · leads ${n(m.metaLeads)} Meta / ${n(m.ghlLeads)} GHL · cost per Meta lead ${money(m.cpl)} · ${n(m.submissions)} submissions at ${money(m.cps)} each · ${n(m.enrollments)} enrollments at ${money(m.cpe)} each`);
     out.push(textTable(["Campaign", "Spend", "Meta", "GHL", "Appts", "Subs", "Cost/sub", "Enroll", "Cost/enr"], m.groups.map((g) => [g.label, fmtValue("usd", g.spend), n(g.metaLeads), n(g.ghlLeads), n(g.appointments), n(g.submissions), money(g.cps), n(g.enrollments), money(g.cpe)]), [14, 8, 5, 5, 5, 5, 9, 6, 9]));
     if (m.pages.length > 1) out.push(textTable(["Page", "Campaign", "Spend", "Before", "Meta leads", "Cost/lead"], m.pages.map((p) => [p.label, p.campaign, fmtValue("usd", p.spend), fmtValue("usd", p.prevSpend), n(p.metaLeads), money(p.cpl)]), [28, 10, 8, 8, 10, 9]));
     if (m.unmapped.length) out.push(`Unmapped Meta campaigns with spend: ${m.unmapped.map((u) => `${u.name} (${fmtValue("usd", u.spend)})`).join(", ")}.`);
