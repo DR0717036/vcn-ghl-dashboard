@@ -530,7 +530,7 @@ function marketingMtdHtml(m: MarketingReport, standalone = false): string {
     : note("No active ad is flagged: none has spent past the flag multiple of its account's cost-per-submission threshold without a submission.");
   const thresholds = note(`Thresholds in force (target when set under Settings › Marketing targets, else provisional = trailing median × factor): ${x.thresholds.map((t) => `${esc(t.account)} ${esc(t.cps)}`).join(" · ")}.`);
   const head = standalone ? "" : `<div style="margin:14px 0 8px">${label(`Month to date · ${x.rangeText}`, 12)}</div>`;
-  return head + tiles + rows + top + gaps + flagged + thresholds + note(`Month to date (${esc(x.rangeText)}), every ad account. Each ad's spend is split in the proportion of its GHL leads by type (the unknown leads' share, and ads with no GHL lead, are unattributed); the figures are those splits summed. ${esc(x.typeRule)} Leads, submissions, won and lost are GHL's own counts for contacts that carry the ad's id; revenue is won × ${fmtValue("usd", x.value.army)} (Army) or ${fmtValue("usd", x.value.veteran)} (Veteran), never the value GHL carries on the opportunity. ${n(x.outside.leads)} leads, ${n(x.outside.submissions)} submissions and ${n(x.outside.won)} won this month carry no Meta ad id and are outside these figures. Full detail on the Marketing page.`);
+  return head + tiles + rows + top + gaps + flagged + thresholds + note(`Month to date (${esc(x.rangeText)}), every ad account. Per account, the spend of ads with no GHL lead is unattributed and the rest is divided by the type shares of every lead on the account: those carrying its ad ids plus those placed on it by the page in their source, their Zapier source / form name or their tag (${n(x.attributed.adLevel)} by AD ID, ${n(x.attributed.coarse)} by Adset / Campaign ID only, ${n(x.attributed.placed)} placed; unplaced ${n(x.outside.leads)}, not on any card). ${esc(x.typeRule)} Leads, submissions, won and lost are GHL's own counts for contacts that carry the ad's id; revenue is won × ${fmtValue("usd", x.value.army)} (Army) or ${fmtValue("usd", x.value.veteran)} (Veteran), never the value GHL carries on the opportunity. ${n(x.outside.leads)} leads, ${n(x.outside.submissions)} submissions and ${n(x.outside.won)} won this month carry no Meta ad id and are outside these figures. Full detail on the Marketing page.`);
 }
 
 /** The Marketing section body: four headline figures with change pills, one row per mapped campaign, the unmapped list, and the Meta alerts. */
@@ -1007,6 +1007,7 @@ function marketingMtdText(m: MarketingReport): string[] {
   for (const g of x.trackingGaps) out.push(`[TRACKING GAP] ${g.name} (${g.account}): GHL leads are ${Math.round(g.matchRate * 100)}% of Meta's; no verdict on this ad.`);
   for (const f of x.flagged) out.push(`[WATCH] Spend, no submission: ${f.name} (${f.account}): ${f.reason}`);
   if (!x.flagged.length) out.push("No active ad is flagged for spend without a submission.");
+  out.push(`Leads on the cards: ${n(x.attributed.adLevel)} by AD ID, ${n(x.attributed.coarse)} by Adset / Campaign ID only, ${n(x.attributed.placed)} placed on an account by source, form or tag; ${n(x.outside.leads)} unplaced (not on any card).`);
   out.push("Thresholds in force: " + x.thresholds.map((t) => `${t.account} ${t.cps}`).join("; ") + ". " + x.typeRule);
   return out;
 }

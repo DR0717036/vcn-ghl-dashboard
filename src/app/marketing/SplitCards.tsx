@@ -6,6 +6,11 @@
 // period under every figure; on a range still in progress the won, revenue
 // and ROAS changes are marked "early". Lead type is the pipeline of the
 // contact's most recently updated opportunity, tags only when it has none.
+// Decision #111: every lead counts, not only those with a Meta ad id — a lead
+// without one is placed on an account by its source, form name or tag, and
+// the account's spend is shared over all its leads; each card says how many
+// of its leads were ad-level attributed, and the leads no rule could place
+// sit in one "Unplaced" row under the All accounts card.
 // Server component. Won is a count; revenue is won x the enrollment value in
 // config/marketing-business.json, never GHL's Opportunity Value.
 
@@ -111,7 +116,11 @@ function Card({ c, data, isAll, typeRule }: { c: AccountCard; data: SplitCardsDa
     "data-mkt-sp-army-spend": s.army.spend.toFixed(2),
     "data-mkt-sp-vet-spend": s.veteran.spend.toFixed(2),
     "data-mkt-sp-unattr-spend": s.unattributed.spend.toFixed(2),
+    "data-mkt-sp-attr-ad": c.attributed.adLevel,
+    "data-mkt-sp-attr-coarse": c.attributed.coarse,
+    "data-mkt-sp-attr-placed": c.attributed.placed,
   };
+  const attrPct = s.total.leads > 0 ? `${Math.round((c.attributed.adLevel / s.total.leads) * 100)}%` : "—";
   const value: ReactNode = (
     <div className="stat-pair">
       <div>
@@ -136,9 +145,18 @@ function Card({ c, data, isAll, typeRule }: { c: AccountCard; data: SplitCardsDa
         title={c.label}
         subtitle={`Army / Veteran / Total by lead outcome share · ${data.rangeLabel}`}
         value={value}
-        pill={<span className="pill pill-neutral">{n(c.adsWithSpend)} ad{c.adsWithSpend === 1 ? "" : "s"} with spend</span>}
+        pill={
+          <span className="pill pill-neutral" title="Leads carrying one of the account's AD IDs, out of every lead on the card (the rest carry an Adset / Campaign ID only, or were placed on the account by source, form name or tag)">
+            ad-level attributed: {n(c.attributed.adLevel)} of {n(s.total.leads)} leads ({attrPct}) · {n(c.adsWithSpend)} ad{c.adsWithSpend === 1 ? "" : "s"} with spend
+          </span>
+        }
         goalLine={
           <span>
+            {c.attributed.placed || c.attributed.coarse ? (
+              <>
+                Leads: <b>{n(c.attributed.adLevel)}</b> by AD ID{c.attributed.coarse ? <>, <b>{n(c.attributed.coarse)}</b> by Adset / Campaign ID only</> : null}, <b>{n(c.attributed.placed)}</b> placed on the account by source, form or tag · {" "}
+              </>
+            ) : null}
             Spend share: <b>{pct(s.veteran.spend, s.total.spend)}</b> Veteran · <b>{pct(s.army.spend, s.total.spend)}</b> Army · <b>{pct(s.unattributed.spend, s.total.spend)}</b> unattributed, of which <b>{usd(noLead)}</b> on {n(s.zeroLeadAds)} ad{s.zeroLeadAds === 1 ? "" : "s"} with no GHL leads and <b>{usd(unknownType)}</b> on leads of unknown type
           </span>
         }
@@ -176,7 +194,7 @@ function Card({ c, data, isAll, typeRule }: { c: AccountCard; data: SplitCardsDa
           </div>
         }
         notes={[
-          `Spend — the account's ad-level Meta spend over the range's days, each ad split in the proportion of its GHL leads by type (the unknown leads' share, and all of an ad's spend when it has no GHL lead, are unattributed; the goal line separates the two); the account is the sum of its ads. ${typeRule} Leads — contacts created in the range carrying one of the account's ad ids (an AD ID, or an Adset ID / Campaign ID when the contact has no AD ID; those add to the counts but take no spend). Submissions and Won — the submission ledger and the won events in the range for such contacts. Lost — those leads whose live opportunity has status lost, as the Leads band counts it.`,
+          `Spend — the account's ad-level Meta spend over the range's days. The spend of ads with no GHL lead is unattributed; the rest is divided by the type shares of every lead on the card (the unknown-type share is unattributed too; the goal line separates the two). ${typeRule} Leads — contacts created in the range carrying one of the account's ad ids (an AD ID, or an Adset ID / Campaign ID only), plus leads with no usable Meta id placed on the account by the first rule that matches: the Facebook page named in their source, their Zapier source / form name, or their tag (config/marketing.json "placement"; most leads before Dec 16, 2026 came through Zapier or manual upload without an AD ID). Placed leads bring counts, not spend. Submissions and Won — the submission ledger and the won events in the range for such contacts. Lost — those leads whose live opportunity has status lost, as the Leads band counts it. The per-ad tables below use ad ids only.`,
           `Revenue — won × ${usd(data.value.army)} (Army) or ${usd(data.value.veteran)} (Veteran), the amounts VCN earns per enrollment (config/marketing-business.json), split by the same rule as spend; a won whose contact has no type earns nothing here. ROAS — revenue ÷ spend. Costs are spend ÷ the count on the same side. The small figure under each number is the change against the prior period (${data.prevLabel}); lower is better for spend, lost and costs.${data.partial ? " The range is still in progress, so the changes in won, cost per won, revenue and ROAS are marked early: wons land weeks after the spend that produced them." : ""}`,
         ]}
       />
@@ -187,6 +205,7 @@ function Card({ c, data, isAll, typeRule }: { c: AccountCard; data: SplitCardsDa
 export default function SplitCards({ data, typeRule }: { data: SplitCardsData; typeRule: string }) {
   const all = [...data.accounts, data.all];
   const o = data.outside;
+  const pc = data.placement;
   const cov = data.coverage;
   return (
     <>
@@ -197,8 +216,38 @@ export default function SplitCards({ data, typeRule }: { data: SplitCardsData; t
           ))}
         </div>
       ))}
-      <p className="note" data-mkt-outside-leads={o.leads} data-mkt-outside-subs={o.submissions} data-mkt-outside-won={o.won}>
-        Outside the cards: <b>{n(o.leads)}</b> leads, <b>{n(o.submissions)}</b> submissions, <b>{n(o.won)}</b> won and <b>{n(o.lost)}</b> lost in the range carry no Meta ad id{o.unknownIds ? ` (${n(o.unknownIds)} carry ids Meta never sent)` : ""}: attributed by tag or source only in the funnel below, they take no share of spend here. The cards plus these equal the funnel&apos;s totals. Lead types in the range: {n(cov.army)} Army, {n(cov.veteran)} Veteran, {n(cov.unknown)} unknown — {n(cov.byPipeline)} typed by their opportunity&apos;s pipeline, {n(cov.byTags)} by tags alone, {n(cov.untyped)} with neither
+      <div className="scroll">
+        <table className="rep-table mkt-split mkt-unplaced" data-mkt-unplaced-leads={o.leads}>
+          <thead>
+            <tr>
+              <th>Not on any card</th>
+              <th className="num">Leads</th>
+              <th className="num">Submissions</th>
+              <th className="num">Won</th>
+              <th className="num">Lost</th>
+              <th>Why</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr data-mkt-outside-leads={o.leads} data-mkt-outside-subs={o.submissions} data-mkt-outside-won={o.won}>
+              <td className="rep-name">
+                <b>Unplaced</b>
+              </td>
+              <td className="num">
+                <b>{n(o.leads)}</b>
+              </td>
+              <td className="num">{n(o.submissions)}</td>
+              <td className="num">{n(o.won)}</td>
+              <td className="num">{n(o.lost)}</td>
+              <td className="note">
+                No usable Meta id and no placement rule matched (source names no Facebook page, no Zapier source / form name and no tag in config/marketing.json points at a connected account{o.unknownIds ? `; ${n(o.unknownIds)} carry ids Meta never sent` : ""}). Not guessed onto any ad or account; in the funnel below by tag or source. The cards plus this row equal the funnel&apos;s totals.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p className="note" data-mkt-placement-page={pc.page} data-mkt-placement-source={pc.source} data-mkt-placement-tag={pc.tag} data-mkt-placement-none={pc.none}>
+        Leads without a usable Meta id in the range: <b>{n(pc.page + pc.source + pc.tag + pc.none)}</b> — placed by page name <b>{n(pc.page)}</b>, by source / form name <b>{n(pc.source)}</b>, by tag <b>{n(pc.tag)}</b>, unplaced <b>{n(pc.none)}</b> (the rule counts since the last sync are under Settings › Mapping). Lead types in the range: {n(cov.army)} Army, {n(cov.veteran)} Veteran, {n(cov.unknown)} unknown — {n(cov.byPipeline)} typed by their opportunity&apos;s pipeline, {n(cov.byTags)} by tags alone, {n(cov.untyped)} with neither
         {cov.taggedBoth ? ` (${n(cov.taggedBoth)} carry both tags; the pipeline decides where there is one, otherwise unknown)` : ""}.
       </p>
     </>

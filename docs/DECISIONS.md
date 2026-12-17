@@ -2150,3 +2150,54 @@ the build brief. Newest at the bottom. Each entry has the date it was decided.
     page, and that no ad with a tracking gap carries a verdict. The emails'
     month-to-date block shows confidence and vs-threshold on the top ads,
     lists tracking gaps, states the thresholds in force and the type rule.
+
+111. **Account-level placement of leads without a Meta ad id (owner request
+    2026-12-17).** The account cards were built from ad ids alone, which hid
+    most Army leads: 598 of the 952 leads created in December carry no AD ID
+    because they arrived through Zapier or manual upload before per-ad
+    attribution was complete on Dec 16. Now every lead counts. (1) A lead
+    with no usable Meta id is placed on an ad account by the first rule that
+    matches (src/lib/marketing/placement.ts, pure; the maps live in
+    config/marketing.json "placement"): page = the Facebook page named in the
+    contact's source ("Facebook form lead (<page>)", or a source that is the
+    page name) → account; source = the Zapier source / form name (the raw
+    source value, case-insensitive) → account; tag = a contact tag → account
+    (missioncyber → the Mission Cyber account; vcn26 → the Cyber Careers
+    Network account by default, because the Veteran Careers Network account
+    has had no spend since November; the suffix in the config is the
+    default, so it can be moved without a code change). A lead matching no
+    rule, or whose rule points at an account that is not connected, is
+    "Unplaced": one row under the All accounts card with its counts, never
+    guessed onto an ad or an account. Note: no contact source in the cache
+    names a Facebook page or a Zapier form today (the sources are
+    "missioncyber", empty, "Facebook" or "Facebook Ad"), so the page rule
+    places nothing yet and the source rule catches the missioncyber source;
+    the tag rule does the rest. GHL's "Created by" is not a field the
+    contacts sync stores, so the rule reads the source only. (2) The account
+    cards, the Army / Veteran / unattributed spend split, NGT, both emails
+    and the CMO context use every lead: per account, the spend of ads with
+    no GHL lead stays unattributed and the rest of the account's spend is
+    divided by the type shares of all its leads (ad-id attributed, coarse
+    ids and placed; src/lib/marketing/split.ts accountSplit), placed leads
+    bringing counts and no spend; All accounts is the sum of the accounts.
+    The per-ad tables, cohort, fatigue and match rate stay ad-id only and
+    say so in their headers, so the cards carry more leads than the tables
+    by design. (3) Each card's pill reads "ad-level attributed: N of M leads"
+    and its goal line gives the by-AD-ID / by-Adset-or-Campaign-ID / placed
+    counts. (4) The contacts sync ends with a placement pass
+    (src/lib/marketing/placementSync.ts): every contact's rule and account
+    suffix go into two new contact columns (place_rule, place_account; "ad"
+    for a contact carrying an AD ID), the counts by rule (all contacts and
+    the current month) go into the state table and the sync log, and
+    Settings › Mapping shows them. The page applies the same pure rule at
+    read time, so the two agree. (5) Tests: tests/marketing-placement.test.mjs
+    (no server) covers each rule in order, the configurable vcn26 default,
+    the Unplaced fallback, the suffix → account resolution and the
+    account-level split (parts add up, no-lead spend stays unattributed,
+    placed leads bring no spend, the All sum). /api/admin/reconcile and
+    tests/reconcile.test.mjs now also prove that every card's leads equal
+    its attributed counts, that the rules' placed total equals the cards'
+    placed leads, that the "none" count equals the Unplaced row, that ad-id
+    leads plus the placement counts equal the funnel, and that the page's
+    attribution hooks and placement counts equal the functions; cards +
+    Unplaced = funnel totals as before.

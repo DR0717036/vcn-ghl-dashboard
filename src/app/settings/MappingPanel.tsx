@@ -25,6 +25,7 @@ import {
   type UsersSnapshot,
 } from "@/lib/sync/mapping";
 import RefreshButton from "./RefreshButton";
+import { placementSummary } from "@/lib/marketing/placementSync";
 import { trackerConfig } from "@/lib/tracker/config";
 import { latestTrackerCheck, latestTrackerChecks } from "@/lib/tracker/run";
 import { latestTrackerAlertSends, nextAlertAt } from "@/lib/tracker/alerts";
@@ -147,6 +148,8 @@ export default async function MappingPanel() {
   const metaCfg = marketingConfig();
   const metaRuns = latestSyncRuns(META_SYNC_KIND, 6);
   const metaOkAt = getState("meta:last_ok_at");
+  const placement = placementSummary();
+  const placeText = (r: { ad: number; page: number; source: number; tag: number; none: number }) => `${num(r.ad)} carry an AD ID · placed by page name ${num(r.page)} · by source / form name ${num(r.source)} · by tag ${num(r.tag)} · unplaced ${num(r.none)}`;
   const metaPaused = metaPausedUntil();
   const metaStats = metaCounts();
 
@@ -586,6 +589,17 @@ export default async function MappingPanel() {
               <span className="pill pill-ok">AD ID, Adset ID, Campaign ID found</span>
             ) : (
               <span className="pill pill-warn">missing: {adFields.missing.join(", ")}</span>
+            )}
+          </span>
+          <span data-placement-at={placement?.at ?? ""} data-placement-month-source={placement?.month.source ?? ""} data-placement-month-tag={placement?.month.tag ?? ""} data-placement-month-none={placement?.month.none ?? ""}>
+            <b>Account placement of leads without an AD ID (decision #111, recorded by the contacts sync):</b>{" "}
+            {placement ? (
+              <>
+                this month ({placement.monthKey}): {placeText(placement.month)}; all {num(placement.contacts)} contacts: {placeText(placement.all)}
+                {placement.unconnected ? `; ${num(placement.unconnected)} pointed at an account that is not connected (counted as unplaced)` : ""}. Last pass {when(placement.at)}. Rules: the Facebook page named in the contact&apos;s source, then the Zapier source / form name, then the tag (config/marketing.json &quot;placement&quot;). A high &quot;by tag&quot; and a low &quot;by page name&quot; / &quot;by source&quot; means the sources carry no page or form name yet.
+              </>
+            ) : (
+              <span className="pill pill-neutral">not recorded yet (after the next GHL sync)</span>
             )}
           </span>
           {metaPaused ? (

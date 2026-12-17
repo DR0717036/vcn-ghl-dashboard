@@ -12,6 +12,7 @@
 //   (is_baseline = 1). Their event_time still comes from GHL, never from the
 //   connection date.
 
+import { placementLine, recordPlacements } from "@/lib/marketing/placementSync";
 import { conversationsConfig } from "@/lib/conversations";
 import type { DatabaseSync } from "node:sqlite";
 import { cacheHealth, clearState, finishSyncRun, getDb, getState, markInterruptedRuns, setState, startSyncRun } from "@/lib/db";
@@ -372,6 +373,13 @@ async function syncContacts(now: string, firstSyncDone: boolean): Promise<PhaseR
       const m = r.data.meta;
       if (contacts.length === 0 || !m?.startAfterId || !m.startAfter) break;
       cursor = { startAfterId: m.startAfterId, startAfter: m.startAfter };
+    }
+    // Account placement for contacts without a usable Meta ad id (decision #111): local pass, logged, shown under Settings › Mapping. A failure here is a warning, never a failed phase.
+    try {
+      const placed = recordPlacements(new Date(now));
+      console.log(`[sync] ${placementLine(placed)}`);
+    } catch (e) {
+      res.warnings.push(`Placement pass failed (${(e as Error).message}); the Marketing page still places leads at read time.`);
     }
     res.ok = true;
   } catch (e) {

@@ -90,7 +90,7 @@ export interface MarketingPdfInput {
   active: AdTableRow[];
   /** Ads with a won in the range (the page's Enrollments by ad rows). */
   enrollments: AdTableRow[];
-  wonElsewhere: { coarse: number; outside: number; total: number };
+  wonElsewhere: { coarse: number; placed: number; unplaced: number; total: number };
   /** The cost-per-submission threshold in force per account, in words. */
   thresholds: { account: string; cps: string }[];
   attributionNote: string;
@@ -150,7 +150,7 @@ function ngtSection(d: Doc, ngt: NgtData, withMonths: boolean, typeRule: string)
   if (withMonths) {
     table(d, d.left, NGT_COLS, ngtMonthRows(ngt.months), { fontSize: 7.5, rowH: 12.5, totalRow: ["Total", usd(t.total.spend), pct(ngt.veteranShare), usd(t.veteran.spend), n(t.veteran.leads), n(t.veteran.submissions), n(t.veteran.won), usd(ngt.metrics.veteran.cpw), usd(ngt.earnings), ratio(ngt.earningsRoas), usd(t.veteran.revenue), usd(ngt.notEarningSpend)] });
   }
-  d.para(`Spend funded = every connected ad account's ad-level spend from ${ngt.sinceLabel} (Meta's day, the account's timezone). Each ad's spend is split by the share of its GHL leads by type; the Veteran share is that split summed. ${typeRule} Veteran leads, submissions and won are GHL's own counts for Veteran-type contacts that came from a Meta ad (AD ID on the contact). ${ngt.name} earned = Veteran won × ${usd(ngt.earnsPerWon)}, the funder's average earnings per Veteran won; ${ngt.name} ROAS = that ÷ all the spend it funded, Army and unattributed included. VCN revenue is won × ${usd(ngt.value.veteran)}. Not NGT-earning = the Army share plus the unattributed share. Nothing here is the dollar value GHL carries on the opportunity.`, 7.5, d.t.muted);
+  d.para(`Spend funded = every connected ad account's ad-level spend from ${ngt.sinceLabel} (Meta's day, the account's timezone). Per account, the spend of ads with no GHL lead is unattributed and the rest is divided by the type shares of every lead on the account, those carrying its ad ids and those placed on it by source, form name or tag; the Veteran share is that split summed. ${typeRule} Veteran leads, submissions and won are GHL's own counts for Veteran-type contacts that came from a Meta ad (AD ID on the contact). ${ngt.name} earned = Veteran won × ${usd(ngt.earnsPerWon)}, the funder's average earnings per Veteran won; ${ngt.name} ROAS = that ÷ all the spend it funded, Army and unattributed included. VCN revenue is won × ${usd(ngt.value.veteran)}. Not NGT-earning = the Army share plus the unattributed share. Nothing here is the dollar value GHL carries on the opportunity.`, 7.5, d.t.muted);
 }
 
 /** The full Marketing report for a range (landscape Letter). */
@@ -158,7 +158,7 @@ export function renderMarketingPdf(input: MarketingPdfInput): Buffer {
   const d = new Doc(LETTER_LANDSCAPE, { title: `VCN · Marketing (Meta ads) · ${input.rangeLabel}`, right: `Generated ${input.generatedAt} · Meta data as of ${input.metaAsOf ?? "no sync yet"}` }, input.theme ?? "dark");
   d.kicker("Marketing · Meta ads · read-only");
   d.title(`Army vs Veteran by lead outcome share · ${input.rangeText}`, 16);
-  d.para(`Compared with ${input.prevText} (the "Prior total" column). Each ad's spend is split in the proportion of its GHL leads by type (the unknown leads' share and ads with no GHL lead are "unattributed"); accounts and All accounts are sums of their ads. ${input.typeRule} Leads = contacts created in the range carrying the ad's AD ID; submissions and won = events in the range for such contacts; lost = those leads whose live opportunity is lost. Revenue = won x the enrollment value (Army ${usd(input.cards.value.army)}, Veteran ${usd(input.cards.value.veteran)}); ROAS = revenue / spend. Won is a count; the dollar value GHL carries on the opportunity appears nowhere in this report.${input.cards.partial ? " The range is still in progress: changes in won, revenue and ROAS against the prior period are early." : ""}`, 8, d.t.secondary);
+  d.para(`Compared with ${input.prevText} (the "Prior total" column). Per account, the spend of ads with no GHL lead is "unattributed" and the rest is divided by the type shares of every lead on the card: leads carrying the account's ad ids plus leads with no usable Meta id placed on the account by the Facebook page in their source, their Zapier source / form name or their tag (config/marketing.json); All accounts is the sum of the accounts. ${input.typeRule} Leads = contacts created in the range carrying the ad's AD ID; submissions and won = events in the range for such contacts; lost = those leads whose live opportunity is lost. Revenue = won x the enrollment value (Army ${usd(input.cards.value.army)}, Veteran ${usd(input.cards.value.veteran)}); ROAS = revenue / spend. Won is a count; the dollar value GHL carries on the opportunity appears nowhere in this report.${input.cards.partial ? " The range is still in progress: changes in won, revenue and ROAS against the prior period are early." : ""}`, 8, d.t.secondary);
   const cards = [...input.cards.accounts, input.cards.all];
   const gap = 10;
   const cw = (d.width - gap) / 2;
@@ -176,12 +176,14 @@ export function renderMarketingPdf(input: MarketingPdfInput): Buffer {
   }
   const o = input.cards.outside;
   const all = input.cards.all.split;
-  d.para(`Unattributed spend on the All accounts card: ${usd(all.noLeadSpend)} on ${n(all.zeroLeadAds)} ad${all.zeroLeadAds === 1 ? "" : "s"} with no GHL leads and ${usd(all.unattributed.spend - all.noLeadSpend)} on leads of unknown type. Outside the cards: ${n(o.leads)} leads, ${n(o.submissions)} submissions and ${n(o.won)} won in the range carry no Meta ad id (tag or source only${o.unknownIds ? `, or ids Meta never sent: ${n(o.unknownIds)}` : ""}); they are in the funnel on the Marketing page but take no share of spend. Lead types in the range: ${n(input.cards.coverage.army)} Army, ${n(input.cards.coverage.veteran)} Veteran, ${n(input.cards.coverage.unknown)} unknown (${n(input.cards.coverage.byPipeline)} by pipeline, ${n(input.cards.coverage.byTags)} by tags). ${input.attributionNote}`, 7.5, d.t.muted);
+  const pc = input.cards.placement;
+  const at = input.cards.all.attributed;
+  d.para(`Leads on the cards: ${n(at.adLevel)} by AD ID, ${n(at.coarse)} by Adset / Campaign ID only, ${n(at.placed)} placed on an account by source, form name or tag (leads without a usable Meta id in the range: page name ${n(pc.page)}, source / form ${n(pc.source)}, tag ${n(pc.tag)}, unplaced ${n(pc.none)}). Unattributed spend on the All accounts card: ${usd(all.noLeadSpend)} on ${n(all.zeroLeadAds)} ad${all.zeroLeadAds === 1 ? "" : "s"} with no GHL leads and ${usd(all.unattributed.spend - all.noLeadSpend)} on leads of unknown type. Unplaced (not on any card): ${n(o.leads)} leads, ${n(o.submissions)} submissions and ${n(o.won)} won in the range have no usable Meta id and matched no placement rule${o.unknownIds ? ` (${n(o.unknownIds)} carry ids Meta never sent)` : ""}; they are in the funnel on the Marketing page but take no share of spend. Lead types in the range: ${n(input.cards.coverage.army)} Army, ${n(input.cards.coverage.veteran)} Veteran, ${n(input.cards.coverage.unknown)} unknown (${n(input.cards.coverage.byPipeline)} by pipeline, ${n(input.cards.coverage.byTags)} by tags). ${input.attributionNote}`, 7.5, d.t.muted);
 
   // Active ads
   d.newPage();
   d.kicker("Active ads");
-  d.title(`Ads Meta reports as ACTIVE · ${input.rangeText} · cheapest submission first`, 13);
+  d.title(`Ads Meta reports as ACTIVE · ${input.rangeText} · cheapest submission first · ad-id attributed leads only`, 13);
   const cols: Col[] = [
     { label: "Ad", w: 118 },
     { label: "Ad ID", w: 44 },
@@ -228,7 +230,7 @@ export function renderMarketingPdf(input: MarketingPdfInput): Buffer {
   const erows = input.enrollments.map((r) => ({ cells: [r.name, shortId(r.id), r.startDay ?? "—", r.adsetName ?? "—", r.accountLabel ?? "—", usd(r.spend), `${n(r.won)} (${n(r.wonArmy)}/${n(r.wonVeteran)}/${n(r.wonUnknown)})`, usd(r.cpw), usd(r.revenue), ratio(r.roas), conf(r)] }));
   const et = input.enrollments.reduce((s, r) => ({ spend: s.spend + (r.spend ?? 0), won: s.won + r.won, revenue: s.revenue + (r.revenue ?? 0) }), { spend: 0, won: 0, revenue: 0 });
   table(d, d.left, ecols, erows, { fontSize: 7.5, rowH: 12.5, totalRow: ["All ads with a won", "", "", "", "", usd(et.spend), n(et.won), usd(et.won > 0 && et.spend > 0 ? et.spend / et.won : null), usd(et.revenue), ratio(et.spend > 0 ? et.revenue / et.spend : null), ""] });
-  d.para(`${n(input.wonElsewhere.total)} won in the range in all: ${n(et.won)} from these ads, ${n(input.wonElsewhere.coarse)} from contacts known only to an ad set or campaign, ${n(input.wonElsewhere.outside)} with no Meta id. Won A/V/? = Army / Veteran / unknown type; an unknown-type won earns no revenue here. ${input.attributionNote}`, 7.5, d.t.muted);
+  d.para(`${n(input.wonElsewhere.total)} won in the range in all: ${n(et.won)} from these ads, ${n(input.wonElsewhere.coarse)} from contacts known only to an ad set or campaign, ${n(input.wonElsewhere.placed)} on leads placed on an account by source, form or tag (on the cards, not in this table), ${n(input.wonElsewhere.unplaced)} unplaced. This table and the active ads table count ad-id attributed leads only. Won A/V/? = Army / Veteran / unknown type; an unknown-type won earns no revenue here. ${input.attributionNote}`, 7.5, d.t.muted);
 
   // NGT
   d.newPage();
@@ -268,6 +270,6 @@ export function renderNgtMonthPdf(input: { month: NgtMonth; ngt: Pick<NgtData, "
   });
   d.y -= 6;
   d.para(`${input.ngt.name} earned ${usd(m.earnings)} this month from ${n(t.veteran.won)} Veteran won at ${usd(input.ngt.earnsPerWon)} each, against ${usd(t.total.spend)} of spend funded: a return of ${ratio(m.earningsRoas)}. VCN's Veteran revenue was ${usd(t.veteran.revenue)} (${n(t.veteran.won)} won × ${usd(input.ngt.value.veteran)}); ROAS on the Veteran share ${ratio(m.metrics.veteran.roas)}.`, 9, d.t.body);
-  d.para(`How this is counted: every connected ad account's ad-level spend over the month's days (Meta's day, the account's timezone). Each ad's spend is split in the proportion of its GHL leads by type; the Veteran figures are that split summed over every ad. ${input.typeRule} Leads are contacts created in the month carrying the ad's AD ID; submissions and won are events in the month for such contacts. "Not NGT-earning" is everything that is not the Veteran share. ${input.ngt.name} ROAS counts all the spend funded because the funder pays for all of it. Nothing here is the dollar value GHL carries on the opportunity. Read-only: nothing is written to Meta or GHL.`, 8, d.t.muted);
+  d.para(`How this is counted: every connected ad account's ad-level spend over the month's days (Meta's day, the account's timezone). Per account, the spend of ads with no GHL lead is unattributed and the rest is divided by the type shares of every lead on the account (those carrying its ad ids and those placed on it by source, form name or tag); the Veteran figures are that split summed over the accounts. ${input.typeRule} Leads are contacts created in the month carrying the ad's AD ID; submissions and won are events in the month for such contacts. "Not NGT-earning" is everything that is not the Veteran share. ${input.ngt.name} ROAS counts all the spend funded because the funder pays for all of it. Nothing here is the dollar value GHL carries on the opportunity. Read-only: nothing is written to Meta or GHL.`, 8, d.t.muted);
   return d.finish();
 }

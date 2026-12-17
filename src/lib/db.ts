@@ -573,6 +573,9 @@ export function getDb(): DatabaseSync {
   ensureColumn(db, "contacts", "meta_ad_id", "TEXT");
   ensureColumn(db, "contacts", "meta_adset_id", "TEXT");
   ensureColumn(db, "contacts", "meta_campaign_id", "TEXT");
+  // Which rule places a contact without a usable Meta ad id on an ad account, and the account suffix (decision #111); filled by the placement pass after each contacts sync.
+  ensureColumn(db, "contacts", "place_rule", "TEXT");
+  ensureColumn(db, "contacts", "place_account", "TEXT");
   ensureColumn(db, "appointments", "title", "TEXT");
   return db;
 }

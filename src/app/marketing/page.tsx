@@ -101,6 +101,7 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pr
   const attributionNote = table.attributionNote;
   const confidenceNote = `Confidence: "low" under ${n(table.confidenceRule.minSubmissions)} submissions or under ${n(table.confidenceRule.minWon)} won; treat low-confidence costs as weak evidence.`;
   const matchNote = `Meta leads = Meta's own lead count for the ad; GHL leads = contacts carrying its AD ID; match = GHL ÷ Meta. Under ${Math.round(table.trackingGapBelow * 100)}% the row carries a "tracking gap" badge and no flagged / best verdict: its leads are not reaching GHL with their ids, so its outcome figures understate reality.`;
+  const idOnly = "Ad-id attributed leads only: these rows count the contacts carrying an AD ID (the account cards above also include leads placed on an account by source, form name or tag, so they carry more leads than the tables).";
   const smallNote = `Rows under ${usd(table.smallTestSpend)} of their own spend collapse into one "small tests" row (expandable). Where several ads share a name, the last 4 of the ad id follows the name. Budgets show only on the row of the level that owns them.`;
 
   // Trend: spend (left axis) and submissions (right axis) by week, the configured number of weeks ending with the range's last week.
@@ -233,7 +234,7 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pr
                 <span className={`pill ${flaggedCount ? "pill-warn" : "pill-ok"}`}>{n(flaggedCount)} flagged</span>
               </div>
               <div className="kpi-sub note">
-                Only ads Meta reports as ACTIVE · the same columns as By ad and Enrollments by ad, cheapest submission first · the three best (at or under the account&apos;s threshold) badged, spend past {biz.thresholds.flagSpendMultiple}× the threshold without a submission flagged, tracking gaps badged and left unjudged
+                Only ads Meta reports as ACTIVE · ad-id attributed leads only · the same columns as By ad and Enrollments by ad, cheapest submission first · the three best (at or under the account&apos;s threshold) badged, spend past {biz.thresholds.flagSpendMultiple}× the threshold without a submission flagged, tracking gaps badged and left unjudged
               </div>
             </div>
             <AdTable
@@ -244,7 +245,7 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pr
               hooks={{ "data-mkt-active-flagged": flaggedCount }}
               smallTestSpend={table.smallTestSpend}
               emptyText="No ad is ACTIVE on Meta right now (or no Meta sync has completed)."
-              notes={[attributionNote, matchNote, confidenceNote, smallNote, "Won is a count of opportunities that became won in the range; revenue = won × the enrollment value for the lead type in config/marketing-business.json, never the value GHL carries on the opportunity."]}
+              notes={[idOnly, attributionNote, matchNote, confidenceNote, smallNote, "Won is a count of opportunities that became won in the range; revenue = won × the enrollment value for the lead type in config/marketing-business.json, never the value GHL carries on the opportunity."]}
             />
           </div>
           <div className="stat kpi reveal mkt-tables-card mkt-adtable" data-kpi="mkt-enroll">
@@ -253,7 +254,7 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pr
                 <div className="label">Enrollments by ad</div>
                 <span className="pill pill-neutral">{n(enrollTotalWon)} of {n(table.wonElsewhere.total)} won</span>
               </div>
-              <div className="kpi-sub note">Every ad that produced at least one won in the range · won by type, cost per won, revenue (won × enrollment value) and ROAS · most wons first</div>
+              <div className="kpi-sub note">Every ad that produced at least one won in the range · ad-id attributed only · won by type, cost per won, revenue (won × enrollment value) and ROAS · most wons first</div>
             </div>
             <AdTable
               preset="enrollments"
@@ -264,7 +265,8 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pr
               smallTestSpend={table.smallTestSpend}
               emptyText="No ad produced a won in the range."
               notes={[
-                `${n(table.wonElsewhere.total)} won in the range in all: ${n(enrollTotalWon)} from these ads, ${n(table.wonElsewhere.coarse)} from contacts known only to an ad set or campaign, ${n(table.wonElsewhere.outside)} with no Meta id (tag or source only). A won on a contact of unknown type counts as a won but earns no revenue here; the list below names them.`,
+                `${n(table.wonElsewhere.total)} won in the range in all: ${n(enrollTotalWon)} from these ads, ${n(table.wonElsewhere.coarse)} from contacts known only to an ad set or campaign, ${n(table.wonElsewhere.placed)} on leads placed on an account by source, form or tag (on the cards, not here), ${n(table.wonElsewhere.unplaced)} unplaced. A won on a contact of unknown type counts as a won but earns no revenue here; the list below names them.`,
+                idOnly,
                 attributionNote,
                 confidenceNote,
               ]}
@@ -332,7 +334,7 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pr
                 <div className="label">Funnel per ad</div>
                 <span className="pill pill-neutral">{n(gapCount)} tracking gap{gapCount === 1 ? "" : "s"} · {n(lowCount)} low confidence</span>
               </div>
-              <div className="kpi-sub note">Leads → appointments booked → held → submissions → won, with lead→appointment, lead→submission and lost rates per ad · the same rows as By ad, most leads first</div>
+              <div className="kpi-sub note">Leads → appointments booked → held → submissions → won, with lead→appointment, lead→submission and lost rates per ad · ad-id attributed leads only · the same rows as By ad, most leads first</div>
             </div>
             <AdTable
               preset="funnel"
@@ -353,7 +355,7 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pr
               <div className="kpi-head-row">
                 <div className="label">Rep by ad</div>
               </div>
-              <div className="kpi-sub note">Each rep&apos;s leads from each ad and what became of them, so bad leads can be told from slow follow-up · pick a rep to filter</div>
+              <div className="kpi-sub note">Each rep&apos;s leads from each ad and what became of them, so bad leads can be told from slow follow-up · ad-id attributed leads only · pick a rep to filter</div>
             </div>
             <RepAdTable rows={repad.rows} reps={repad.reps} rangeLabel={range.label} />
             <p className="note">
@@ -367,7 +369,7 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pr
                 <span className={`pill ${cohort.maturing ? "pill-info" : "pill-neutral"}`}>{cohort.maturing ? "still maturing" : "mature"}</span>
               </div>
               <div className="kpi-sub note">
-                Submissions and wons to date for the leads created in {range.label}, by ad and by type · cost per submission / won on the range&apos;s spend · trailing {n(cohort.trailingDays)}-day cost per won · submissions per $1,000 for ads under {n(cohort.newAdDays)} days old
+                Submissions and wons to date for the leads created in {range.label}, by ad and by type · ad-id attributed leads only · cost per submission / won on the range&apos;s spend · trailing {n(cohort.trailingDays)}-day cost per won · submissions per $1,000 for ads under {n(cohort.newAdDays)} days old
               </div>
             </div>
             <AdTable
@@ -393,7 +395,7 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pr
                 <span className={`pill ${fatigue.rows.some((r) => r.fatigue) ? "pill-warn" : "pill-ok"}`}>{n(fatigue.rows.filter((r) => r.fatigue).length)} fatigued</span>
               </div>
               <div className="kpi-sub note">
-                Frequency, CTR and CPM per ad from Meta&apos;s insights (read-only) over the last {n(fatigue.windowDays)} days of the range, the CTR before, and cost per submission in each window · fatigue = frequency above {fatigue.rule.frequencyAbove} and CTR down more than {fatigue.rule.ctrDropPct}%
+                Frequency, CTR and CPM per ad from Meta&apos;s insights (read-only) over the last {n(fatigue.windowDays)} days of the range, ad-id attributed leads only, the CTR before, and cost per submission in each window · fatigue = frequency above {fatigue.rule.frequencyAbove} and CTR down more than {fatigue.rule.ctrDropPct}%
               </div>
             </div>
             <AdTable
@@ -457,7 +459,7 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pr
             id="mkt-byad-card"
             className="kpi-title-xl kpi-chart-auto mkt-adtable"
             title="By ad"
-            subtitle={`Leads, submissions and wons by the Meta ad the contact came from (its AD ID, then Adset ID, then Campaign ID; the tag or source when it has none) · ${range.label}`}
+            subtitle={`Leads, submissions and wons by the Meta ad the contact came from (its AD ID, then Adset ID, then Campaign ID; a contact with none sits in a tag / source row, never on an ad; match rate from ad ids only) · ${range.label}`}
             value={
               <div className="stat-pair">
                 <div>
@@ -485,6 +487,7 @@ export default async function MarketingPage({ searchParams }: { searchParams: Pr
             deltaLine={<span className="kpi-muted">{attributionNote} GHL&apos;s Facebook lead integration fills the three ids on new leads; a lead with none falls back to its tag or source.</span>}
             body={<AdTable preset="byad" views={table.views} rangeLabel={range.label} hookPrefix="byad" smallTestSpend={table.smallTestSpend} />}
             notes={[
+              "Ad-id attributed: a contact with no usable Meta id stays in its tag / source fallback row here, while the account cards above place it on an account by source, form name or tag.",
               "Spend and Meta leads are the Meta object's own figures for the range at the grouping shown; a row that is not a Meta object at that level (a contact known only to its ad set or campaign, an id Meta never sent, or the tag / source fallback) shows — rather than $0, and its spend sits under the ads above it. Won is a count of opportunities that became won in the range, never a value; revenue = won × the enrollment value for the lead type.",
               matchNote,
               confidenceNote,

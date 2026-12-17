@@ -29,7 +29,8 @@ import { accountConfig, groupForContact, marketingConfig, type MarketingConfig }
 import { accountDisplay, cpmOf, ctrOf, dayKeysOf, freqOf, metaByObject, NO_GROUP, NO_GROUP_LABEL, type ObjTotals } from "@/lib/marketing/data";
 import { contactTypes, parseTags, programPipelines, type TypeResult } from "@/lib/marketing/leadType";
 import { ageDays, cohortMaturing, confidenceOf, disambiguateNames, effectiveThreshold, fatigueOf, matchRateOf, perThousand, trackingGap, type Confidence, type LeadType, type Threshold } from "@/lib/marketing/rules";
-import { addSplit, emptyOutcome, emptySplit, metricsOf, monthWindow, monthWindows, splitAd, splitSpend, sumCounts, sumSplits, unknownTypeSpend, type AdOutcome, type Counts, type MonthWindow, type Side, type SideMetrics, type SplitTotals } from "@/lib/marketing/split";
+import { accountSplit, emptyOutcome, emptySplit, metricsOf, monthWindow, monthWindows, splitSpend, sumCounts, sumSplits, unknownTypeSpend, type AdOutcome, type Counts, type MonthWindow, type Side, type SideMetrics, type SplitTotals } from "@/lib/marketing/split";
+import { accountIdForSuffix, emptyPlacementCounts, placeContact, type Placement, type PlacementRule } from "@/lib/marketing/placement";
 import { emptyRow, type AdTableRow } from "@/lib/marketing/tableRows";
 import { readTargets, type Targets } from "@/lib/marketing/targets";
 
@@ -183,10 +184,16 @@ export interface OutcomeSet {
   ads: Map<string, AdOutcome>;
   /** Per ad account id: contacts known only to an ad set or a campaign of the account (no AD ID): counts only, no spend. */
   coarse: Map<string, AdOutcome>;
-  /** Contacts with no Meta attribution at all (tag / source only, or ids Meta never sent): counts only. Outside every card. */
+  /** Per ad account id (decision #111): contacts with no usable Meta id placed on the account by their source, form name or tag: counts only, no spend. */
+  placed: Map<string, AdOutcome>;
+  /** Contacts with no usable Meta id that no placement rule could place ("Unplaced"): counts only. Outside every card. */
   outside: AdOutcome;
-  /** Contacts whose ids point at an ad / ad set / campaign Meta never sent, so no account is known: part of `outside`. */
+  /** Contacts whose ids point at an ad / ad set / campaign Meta never sent (they are then placed like id-less contacts). */
   unknownIds: number;
+  /** The placement rule per contact that needed one (no usable Meta id), with the account it landed on (null = Unplaced). */
+  placements: Map<string, Placement & { accountId: string | null }>;
+  /** How many of the window's leads each placement rule placed ("none" = Unplaced); leads with a usable Meta id are not counted here. */
+  placementCounts: Record<PlacementRule, number>;
   coverage: Coverage;
   /** Meta's own figures per ad for the window (spend, leads, impressions, clicks, frequency weight). */
   meta: Map<string, ObjTotals>;
@@ -210,7 +217,22 @@ export function adOutcomes(start: Date, end: Date, h: Hierarchy, cfg: MarketingC
   const meta = metaByObject("ad", since, until);
   const ads = new Map<string, AdOutcome>();
   const coarse = new Map<string, AdOutcome>();
+  const placed = new Map<string, AdOutcome>();
   const outside = emptyOutcome();
+  const accountIds = metaAccountsList().map((a) => a.id);
+  const placements = new Map<string, Placement & { accountId: string | null }>();
+  const placementCounts = emptyPlacementCounts();
+  const place = (c: ContactRow): Placement & { accountId: string | null } => {
+    let p = placements.get(c.id);
+    if (!p) {
+      const raw = placeContact({ source: c.source, tags: parseTags(c.tags) }, cfg.placement);
+      const accountId = accountIdForSuffix(raw.suffix, accountIds);
+      // A rule that points at an account Meta does not list cannot place the lead: it is Unplaced.
+      p = accountId ? { ...raw, accountId } : { rule: "none", suffix: raw.suffix, matched: raw.matched, accountId: null };
+      placements.set(c.id, p);
+    }
+    return p;
+  };
   const get = (m: Map<string, AdOutcome>, k: string) => {
     let o = m.get(k);
     if (!o) {
@@ -255,7 +277,8 @@ export function adOutcomes(start: Date, end: Date, h: Hierarchy, cfg: MarketingC
     if (a.level === "ad" && a.known && a.adId) return get(ads, a.adId);
     if ((a.level === "adset" || a.level === "campaign" || a.level === "ad") && a.accountId) return get(coarse, a.accountId);
     if (a.level !== "group" && a.level !== "none") unknownIds += 1;
-    return outside;
+    const p = place(c);
+    return p.accountId ? get(placed, p.accountId) : outside;
   };
   const typeOf = (c: ContactRow | undefined): LeadType => (c ? (types.get(c.id)?.type ?? "unknown") : "unknown");
   const bump = (counts: Counts, t: LeadType, by = 1) => {
@@ -271,6 +294,8 @@ export function adOutcomes(start: Date, end: Date, h: Hierarchy, cfg: MarketingC
     else if (tr.from === "tags") coverage.byTags += 1;
     else coverage.untyped += 1;
     const o = target(c);
+    const pl = placements.get(c.id);
+    if (pl) placementCounts[pl.rule] += 1;
     bump(o.leads, tr.type);
     if (lost.has(c.id)) bump(o.lost, tr.type);
     const ap = appts.get(c.id);
@@ -294,7 +319,7 @@ export function adOutcomes(start: Date, end: Date, h: Hierarchy, cfg: MarketingC
     const c = w.contactId ? contacts.get(w.contactId) : undefined;
     bump(target(c).won, typeOf(c));
   }
-  return { start, end, ads, coarse, outside, unknownIds, coverage, meta, leads, contacts, attribution, types, ledger, wons, lost, owners, appts, pages };
+  return { start, end, ads, coarse, placed, outside, unknownIds, placements, placementCounts, coverage, meta, leads, contacts, attribution, types, ledger, wons, lost, owners, appts, pages };
 }
 
 // ---- accounts ----------------------------------------------------------------------------------------
@@ -401,7 +426,7 @@ export interface AdTableData {
   /** Wons in the range whose contact has no lead type (so no revenue): to be fixed in GHL. */
   unknownWons: UnknownWon[];
   /** Counts the Enrollments table reports beside its rows. */
-  wonElsewhere: { coarse: number; outside: number; total: number };
+  wonElsewhere: { coarse: number; placed: number; unplaced: number; total: number };
   outcomes: OutcomeSet;
 }
 
@@ -664,7 +689,8 @@ export function adTable(range: DateRange, now: Date, cfg: MarketingConfig = mark
     unknownWons.push({ contactId: w.contactId ?? w.opportunityId, name: c?.name ?? null, wonAt: w.wonAt, pipeline: pipelineLabel(w.pipelineId), tags: c ? parseTags(c.tags) : [], adName: a?.adId ? (h.ads.get(a.adId)?.displayName ?? `…${a.adId.slice(-6)}`) : null, owner: w.userId ? (salesReps.find((r) => r.userId === w.userId)?.name ?? w.userId) : null });
   }
   const coarseWon = [...o.coarse.values()].reduce((s, c) => s + sumC(c.won), 0);
-  const outsideWon = sumC(o.outside.won);
+  const placedWon = [...o.placed.values()].reduce((s, c) => s + sumC(c.won), 0);
+  const unplacedWon = sumC(o.outside.won);
   return {
     rows,
     active,
@@ -678,7 +704,7 @@ export function adTable(range: DateRange, now: Date, cfg: MarketingConfig = mark
     coverage,
     totals: { leads: o.leads.length, submissions: o.ledger.length, won: o.wons.length, spend: spendTotals },
     unknownWons,
-    wonElsewhere: { coarse: coarseWon, outside: outsideWon, total: o.wons.length },
+    wonElsewhere: { coarse: coarseWon, placed: placedWon, unplaced: unplacedWon, total: o.wons.length },
     outcomes: o,
   };
 }
@@ -861,13 +887,17 @@ export interface AccountCard {
   prevMetrics: Record<Side | "total", SideMetrics>;
   /** Ads of the account with spend in the range. */
   adsWithSpend: number;
+  /** How the card's leads were attributed (decision #111): by an AD ID on the contact (ad level), by an Adset / Campaign ID only (coarse), or placed on the account by source, form or tag. adLevel + coarse + placed = split.total.leads. */
+  attributed: { adLevel: number; coarse: number; placed: number };
 }
 
 export interface SplitCards {
   accounts: AccountCard[];
   all: AccountCard;
-  /** Contacts in the range with no Meta attribution (outside every card): the funnel's totals minus the cards'. */
+  /** Unplaced: contacts in the range with no usable Meta id that no placement rule could place (outside every card): the funnel's totals minus the cards'. */
   outside: { leads: number; submissions: number; won: number; lost: number; unknownIds: number };
+  /** How many of the range's leads each placement rule placed ("none" = Unplaced); leads with a usable Meta id are not counted. */
+  placement: Record<PlacementRule, number>;
   coverage: Coverage;
   value: Record<Side, number>;
   rangeLabel: string;
@@ -880,29 +910,35 @@ function metricsFor(s: SplitTotals): Record<Side | "total", SideMetrics> {
   return { army: metricsOf(s.army), veteran: metricsOf(s.veteran), total: metricsOf(s.total) };
 }
 
-/** The split per account for one window, keyed by account id. */
-function accountSplits(o: OutcomeSet, h: Hierarchy, accounts: { id: string }[], value: Record<Side, number>): Map<string, { split: SplitTotals; adsWithSpend: number }> {
-  const out = new Map<string, { split: SplitTotals; adsWithSpend: number }>();
-  for (const a of accounts) out.set(a.id, { split: emptySplit(), adsWithSpend: 0 });
-  const acc = (id: string) => {
-    let x = out.get(id);
-    if (!x) {
-      x = { split: emptySplit(), adsWithSpend: 0 };
-      out.set(id, x);
-    }
-    return x;
-  };
+type AccountSplit = { split: SplitTotals; adsWithSpend: number; attributed: { adLevel: number; coarse: number; placed: number } };
+
+/** The split per account for one window, keyed by account id: the account's ads plus the contacts known only to its ad set or campaign plus the leads placed on it (decision #111: all its leads share its spend). */
+function accountSplits(o: OutcomeSet, h: Hierarchy, accounts: { id: string }[], value: Record<Side, number>): Map<string, AccountSplit> {
+  const adsBy = new Map<string, AdOutcome[]>();
+  const ids = new Set<string>(accounts.map((a) => a.id));
   for (const [adId, ad] of o.ads) {
     const accountId = h.ads.get(adId)?.accountId;
     if (!accountId) continue;
-    const a = acc(accountId);
-    addSplit(a.split, splitAd(ad, value));
-    if (ad.spend > 0) a.adsWithSpend += 1;
+    ids.add(accountId);
+    const list = adsBy.get(accountId) ?? [];
+    list.push(ad);
+    adsBy.set(accountId, list);
   }
-  for (const [accountId, c] of o.coarse) {
-    const s = splitAd(c, value);
-    s.ads = 0; // counts only, not an ad
-    addSplit(acc(accountId).split, s);
+  for (const id of o.coarse.keys()) ids.add(id);
+  for (const id of o.placed.keys()) ids.add(id);
+  const out = new Map<string, AccountSplit>();
+  for (const id of ids) {
+    const ads = adsBy.get(id) ?? [];
+    const extras: AdOutcome[] = [];
+    const coarse = o.coarse.get(id);
+    const placed = o.placed.get(id);
+    if (coarse) extras.push(coarse);
+    if (placed) extras.push(placed);
+    out.set(id, {
+      split: accountSplit(ads, extras, value),
+      adsWithSpend: ads.filter((a) => a.spend > 0).length,
+      attributed: { adLevel: ads.reduce((n, a) => n + sumCounts(a.leads), 0), coarse: coarse ? sumCounts(coarse.leads) : 0, placed: placed ? sumCounts(placed.leads) : 0 },
+    });
   }
   return out;
 }
@@ -918,18 +954,29 @@ export function splitCards(range: DateRange, cfg: MarketingConfig = marketingCon
   const ids = [...new Set([...accounts.map((a) => a.id), ...curBy.keys(), ...prevBy.keys()])];
   const cards: AccountCard[] = ids.map((id) => {
     const meta = accounts.find((a) => a.id === id);
-    const c = curBy.get(id) ?? { split: emptySplit(), adsWithSpend: 0 };
-    const p = prevBy.get(id) ?? { split: emptySplit(), adsWithSpend: 0 };
-    return { masked: meta?.masked ?? maskAccountId(id), label: meta?.label ?? accountDisplay(id, null, cfg), split: c.split, prev: p.split, metrics: metricsFor(c.split), prevMetrics: metricsFor(p.split), adsWithSpend: c.adsWithSpend };
+    const none: AccountSplit = { split: emptySplit(), adsWithSpend: 0, attributed: { adLevel: 0, coarse: 0, placed: 0 } };
+    const c = curBy.get(id) ?? none;
+    const p = prevBy.get(id) ?? none;
+    return { masked: meta?.masked ?? maskAccountId(id), label: meta?.label ?? accountDisplay(id, null, cfg), split: c.split, prev: p.split, metrics: metricsFor(c.split), prevMetrics: metricsFor(p.split), adsWithSpend: c.adsWithSpend, attributed: c.attributed };
   });
   const allSplit = sumSplits(cards.map((c) => c.split));
   const allPrev = sumSplits(cards.map((c) => c.prev));
-  const all: AccountCard = { masked: "all", label: "All accounts", split: allSplit, prev: allPrev, metrics: metricsFor(allSplit), prevMetrics: metricsFor(allPrev), adsWithSpend: cards.reduce((s, c) => s + c.adsWithSpend, 0) };
+  const all: AccountCard = {
+    masked: "all",
+    label: "All accounts",
+    split: allSplit,
+    prev: allPrev,
+    metrics: metricsFor(allSplit),
+    prevMetrics: metricsFor(allPrev),
+    adsWithSpend: cards.reduce((s, c) => s + c.adsWithSpend, 0),
+    attributed: { adLevel: cards.reduce((s, c) => s + c.attributed.adLevel, 0), coarse: cards.reduce((s, c) => s + c.attributed.coarse, 0), placed: cards.reduce((s, c) => s + c.attributed.placed, 0) },
+  };
   const o = cur.outside;
   return {
     accounts: cards,
     all,
     outside: { leads: sumC(o.leads), submissions: sumC(o.submissions), won: sumC(o.won), lost: sumC(o.lost), unknownIds: cur.unknownIds },
+    placement: cur.placementCounts,
     coverage: cur.coverage,
     value,
     rangeLabel: range.label,
@@ -987,13 +1034,7 @@ const earningsOf = (vetWon: number, spend: number, perWon: number | null): { ear
 function ngtMonthFor(w: MonthWindow, h: Hierarchy, cfg: MarketingConfig, biz: BusinessConfig): NgtMonth {
   const { start, end } = windowRange(w);
   const o = adOutcomes(start, end, h, cfg, biz);
-  const split = emptySplit();
-  for (const ad of o.ads.values()) addSplit(split, splitAd(ad, biz.enrollmentValue));
-  for (const c of o.coarse.values()) {
-    const s = splitAd(c, biz.enrollmentValue);
-    s.ads = 0;
-    addSplit(split, s);
-  }
+  const split = sumSplits([...accountSplits(o, h, orderedAccounts(cfg), biz.enrollmentValue).values()].map((x) => x.split));
   return { ...w, split, metrics: metricsFor(split), ...earningsOf(split.veteran.won, split.total.spend, biz.funder.earnsPerWon.veteran) };
 }
 
@@ -1047,6 +1088,9 @@ export interface MtdMarketing {
   flagged: { name: string; account: string; spend: number; reason: string }[];
   trackingGaps: { name: string; account: string; matchRate: number }[];
   outside: SplitCards["outside"];
+  /** Leads by placement rule this month (no usable Meta id), and how the All accounts card's leads were attributed. */
+  placement: Record<PlacementRule, number>;
+  attributed: AccountCard["attributed"];
   value: Record<Side, number>;
   /** The thresholds in force per account, in words. */
   thresholds: { account: string; cps: string }[];
@@ -1070,6 +1114,8 @@ export function monthToDate(now: Date, cfg: MarketingConfig = marketingConfig(),
     flagged: table.active.filter((r) => r.flagged).map((r) => ({ name: r.name, account: r.accountLabel ?? "—", spend: r.spend ?? 0, reason: r.flagReason ?? "" })),
     trackingGaps: table.active.filter((r) => r.trackingGap).map((r) => ({ name: r.name, account: r.accountLabel ?? "—", matchRate: r.matchRate as number })),
     outside: cards.outside,
+    placement: cards.placement,
+    attributed: cards.all.attributed,
     value: biz.enrollmentValue,
     thresholds: table.thresholds.accounts.map((a) => ({ account: a.label, cps: thresholdText(a.cps) })),
     typeRule: "Lead type by the pipeline of the contact's most recently updated opportunity (Army CA → Army, Veteran G.I. Bill → Veteran); tags only when there is no opportunity.",

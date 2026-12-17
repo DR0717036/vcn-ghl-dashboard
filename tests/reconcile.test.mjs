@@ -34,6 +34,8 @@ import path from "node:path";
 import { before, describe, test } from "node:test";
 import { encode } from "@auth/core/jwt";
 
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, (m) => "\\" + m);
+
 const ROOT = path.resolve(import.meta.dirname, "..");
 const BASE = (process.env.TEST_BASE_URL || "http://localhost:3000").replace(/\/$/, "");
 const SECURE = BASE.startsWith("https://");
@@ -208,7 +210,7 @@ describe("Marketing page (Meta ads) = dashboard counts (New Leads, Appointments 
         assert.ok(byAdStart >= 0, "no By ad card in the Marketing page HTML");
         assert.ok(!/Opportunity Value/.test(page.text.slice(byAdStart, page.text.indexOf('data-kpi="mkt-dups"'))), "the By ad card must not mention Opportunity Value");
         // The Army vs Veteran split cards (decision #108): every account card in the HTML equals the function, the cards add up to the All accounts card, and the All card plus the contacts outside the cards equal the funnel.
-        const cards = [...page.text.matchAll(/data-mkt-sp-spend="([\d.]+)" data-mkt-sp-leads="(\d+)" data-mkt-sp-subs="(\d+)" data-mkt-sp-won="(\d+)" data-mkt-sp-lost="(\d+)" data-mkt-sp-revenue="([\d.]+)" data-mkt-sp-army-spend="([\d.]+)" data-mkt-sp-vet-spend="([\d.]+)" data-mkt-sp-unattr-spend="([\d.]+)" data-mkt-split-account="([^"]+)"/g)].map((x) => ({ spend: Number(x[1]), leads: Number(x[2]), submissions: Number(x[3]), won: Number(x[4]), lost: Number(x[5]), revenue: Number(x[6]), armySpend: Number(x[7]), vetSpend: Number(x[8]), unattrSpend: Number(x[9]), masked: x[10] }));
+        const cards = [...page.text.matchAll(/data-mkt-sp-spend="([\d.]+)" data-mkt-sp-leads="(\d+)" data-mkt-sp-subs="(\d+)" data-mkt-sp-won="(\d+)" data-mkt-sp-lost="(\d+)" data-mkt-sp-revenue="([\d.]+)" data-mkt-sp-army-spend="([\d.]+)" data-mkt-sp-vet-spend="([\d.]+)" data-mkt-sp-unattr-spend="([\d.]+)" data-mkt-sp-attr-ad="\d+" data-mkt-sp-attr-coarse="\d+" data-mkt-sp-attr-placed="\d+" data-mkt-split-account="([^"]+)"/g)].map((x) => ({ spend: Number(x[1]), leads: Number(x[2]), submissions: Number(x[3]), won: Number(x[4]), lost: Number(x[5]), revenue: Number(x[6]), armySpend: Number(x[7]), vetSpend: Number(x[8]), unattrSpend: Number(x[9]), masked: x[10] }));
         const s = m.split;
         assert.ok(s, "no split check in the reconcile report");
         assert.equal(cards.length, s.accounts.length + 1, `split cards · ${r.label}: ${cards.length} cards in the HTML, ${s.accounts.length + 1} in the function`);
@@ -272,6 +274,18 @@ describe("Marketing page (Meta ads) = dashboard counts (New Leads, Appointments 
         assert.ok(noLead, "no no-lead spend hook on the All accounts card");
         assert.ok(Math.abs(Number(noLead[1]) - s.all.noLeadSpend) < 0.011, `All accounts · no-lead spend page ${noLead[1]}, function ${s.all.noLeadSpend}`);
         assert.ok(page.text.includes("Per-ad attribution complete from"), "the attribution note is missing from the Marketing page");
+        // Placement (decision #111): each card's attribution hooks equal the functions, and the page's placement counts equal the functions'.
+        for (const c of [...s.accounts, s.all]) {
+          const re = new RegExp(`data-mkt-sp-attr-ad="(\\d+)" data-mkt-sp-attr-coarse="(\\d+)" data-mkt-sp-attr-placed="(\\d+)" data-mkt-split-account="${escapeRe(c.masked)}"`);
+          const hit = page.text.match(re);
+          assert.ok(hit, `no attribution hooks for the ${c.label} card`);
+          assert.deepEqual([Number(hit[1]), Number(hit[2]), Number(hit[3])], [c.attributedAd, c.attributedCoarse, c.placed], `${c.label} · ${r.label}: attributed leads on the page differ from the functions`);
+          assert.equal(Number(hit[1]) + Number(hit[2]) + Number(hit[3]), c.leads, `${c.label}: attributed leads do not add up to the card's leads`);
+        }
+        const pl = page.text.match(/data-mkt-placement-page="(\d+)" data-mkt-placement-source="(\d+)" data-mkt-placement-tag="(\d+)" data-mkt-placement-none="(\d+)"/);
+        assert.ok(pl, "no placement counts in the Marketing page HTML");
+        assert.deepEqual(pl.slice(1, 5).map(Number), [s.placement.page, s.placement.source, s.placement.tag, s.placement.none], `placement counts · ${r.label}: page vs functions`);
+        assert.equal(Number(pl[4]), Number(outside[1]), "the Unplaced row differs from the 'none' placement count");
         const enrollTotal = page.text.match(/data-mkt-enroll-total-won="(\d+)"/);
         assert.ok(enrollTotal, "no Enrollments by ad total in the Marketing page HTML");
         assert.equal(Number(enrollTotal[1]), m.enrollments.page, `Enrollments by ad · ${r.label}: total won ${enrollTotal[1]} differs from the funnel's ${m.enrollments.page}`);

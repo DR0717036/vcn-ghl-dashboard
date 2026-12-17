@@ -5,6 +5,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import type { PlacementConfig } from "@/lib/marketing/placement";
 
 export interface CampaignGroup {
   key: string;
@@ -36,6 +37,8 @@ export interface MarketingConfig {
   leadActionType: string;
   trend: { weeks: number };
   alerts: { compareDays: number; spendUpPct: number; submissionsDownPct: number; cplSpikePct: number; notSpendingDays: number; minSpend: number };
+  /** Account placement for leads without a usable Meta ad id (decision #111): page name, source / form name and tag, each → an account suffix. */
+  placement: PlacementConfig;
 }
 
 const FILE = path.join(process.cwd(), "config", "marketing.json");
@@ -43,6 +46,18 @@ let cache: { mtime: number; cfg: MarketingConfig } | null = null;
 
 const int = (v: unknown, d: number, min = 0) => (typeof v === "number" && Number.isFinite(v) && v >= min ? Math.round(v) : d);
 const num = (v: unknown, d: number) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : d);
+/** An object of string → account suffix: keys lowercased and trimmed, values reduced to their digits (at least 4), anything else dropped. */
+const suffixMap = (v: unknown): Record<string, string> => {
+  const out: Record<string, string> = {};
+  if (!v || typeof v !== "object" || Array.isArray(v)) return out;
+  for (const [k, val] of Object.entries(v as Record<string, unknown>)) {
+    const key = k.trim().toLowerCase();
+    if (!key || key.startsWith("_")) continue;
+    const suffix = typeof val === "string" || typeof val === "number" ? String(val).replace(/\D/g, "") : "";
+    if (suffix.length >= 4) out[key] = suffix;
+  }
+  return out;
+};
 const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.trim() !== "").map((x) => x.trim()) : []);
 
 export function marketingConfig(): MarketingConfig {
@@ -62,6 +77,7 @@ export function marketingConfig(): MarketingConfig {
   const sync = (raw.sync ?? {}) as Record<string, unknown>;
   const alerts = (raw.alerts ?? {}) as Record<string, unknown>;
   const trend = (raw.trend ?? {}) as Record<string, unknown>;
+  const placement = (raw.placement ?? {}) as Record<string, unknown>;
   const seen = new Set<string>();
   const campaigns: CampaignGroup[] = (Array.isArray(raw.campaigns) ? raw.campaigns : [])
     .map((c: Record<string, unknown>) => {
@@ -110,6 +126,7 @@ export function marketingConfig(): MarketingConfig {
       notSpendingDays: int(alerts.notSpendingDays, 2, 1),
       minSpend: num(alerts.minSpend, 50),
     },
+    placement: { pages: suffixMap(placement.pages), sources: suffixMap(placement.sources), tags: suffixMap(placement.tags) },
   };
   cache = { mtime, cfg };
   return cfg;

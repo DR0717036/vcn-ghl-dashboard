@@ -34,6 +34,7 @@ function card(c: AccountCard): CmoCard {
     unattributedSplit: { adsWithNoGhlLeads: c.split.noLeadSpend, leadsOfUnknownType: unknownTypeSpend(c.split) },
     total: side(c.split.total, c.metrics.total),
     priorTotal: side(c.prev.total, c.prevMetrics.total),
+    leadsAttributed: { byAdId: c.attributed.adLevel, byAdsetOrCampaignIdOnly: c.attributed.coarse, placedBySourceFormOrTag: c.attributed.placed, total: c.split.total.leads },
   };
 }
 
@@ -94,9 +95,9 @@ export function repFunnel(range: DateRange): CmoRepRow[] {
 }
 
 const FUNNEL_DEFINITIONS: Record<string, string> = {
-  leads: "Contacts created in the range (by contact id). A lead belongs to an ad when the contact carries that ad's AD ID (Adset ID, then Campaign ID, when the AD ID is missing); a contact with no Meta id is outside the ad tables and the account cards but inside the funnel totals.",
+  leads: "Contacts created in the range (by contact id). A lead belongs to an ad when the contact carries that ad's AD ID (Adset ID, then Campaign ID, when the AD ID is missing). A contact with no usable Meta id is placed on an ad account for the cards by its source's page name, its Zapier source / form name, or its tag (config/marketing.json placement); one no rule can place is 'Unplaced'. Such contacts are outside the per-ad tables but inside the cards (when placed) and the funnel totals. Most leads before the attribution-complete date have no AD ID.",
   leadType: LEAD_TYPE_RULE_TEXT,
-  spendSplit: "Each ad's spend is divided in the proportion of its GHL leads by type; the unknown leads' share, and all of an ad's spend when it has no GHL lead, is 'unattributed' (the cards report the two parts separately). Ad sets, campaigns, accounts and All accounts are sums of their ads. Revenue per won follows the same type rule, so spend and revenue are split the same way.",
+  spendSplit: "Per ad account (the cards and NGT): the spend of ads with no GHL lead is 'unattributed'; the rest of the account's spend is divided by the type shares of EVERY lead on the account — leads carrying its ad ids plus leads placed on it by source, form name or tag (placed leads bring counts, not spend); the unknown-type share is unattributed too, and the cards report the two parts separately. All accounts is the sum of the accounts. In the per-ad tables each ad's spend is divided by its own ad-id leads. Revenue per won follows the same type rule, so spend and revenue are split the same way.",
   submissions: "The first entry per contact into CA 101 Submitted (Army CA) or an IAU App Submitted stage (Veteran G.I. Bill) inside the range, credited to the opportunity owner at the time.",
   won: "The first time an opportunity in a program pipeline reached status won inside the range (a count, by opportunity id).",
   lost: "A lead created in the range whose live opportunity (program pipelines first, latest updated) has status lost.",
@@ -185,7 +186,8 @@ export function cmoLiveInput(range: DateRange, now: Date = new Date()): CmoLiveI
       perAccount: table.thresholds.accounts.map((a) => ({ account: a.label, cps: a.cps.value, cpsSource: a.cps.source, cpsText: thresholdText(a.cps), cpwVeteran: a.cpwVeteran.value, cpwVeteranSource: a.cpwVeteran.source, cpwArmy: a.cpwArmy.value, cpwArmySource: a.cpwArmy.source, trailingMedians: a.medians, trailingWindow: a.windowText })),
     },
     cards: [...cards.accounts.map(card), { ...card(all), account: "All accounts" }],
-    outsideTheCards: { ...cards.outside, note: "Leads, submissions, won and lost in the range on contacts with no Meta ad id (tag or source only): in the funnel totals, outside the ad tables and the cards, no share of spend." },
+    outsideTheCards: { ...cards.outside, note: "Unplaced: leads, submissions, won and lost in the range on contacts with no usable Meta id that no placement rule (page name in the source, Zapier source / form name, tag) could put on an ad account. In the funnel totals, outside the cards and the ad tables, no share of spend; never guessed onto an ad." },
+    placement: { ...cards.placement, note: "How the range's leads WITHOUT a usable Meta ad id were placed on an ad account for the cards: by the Facebook page named in their source, by their Zapier source / form name, by their tag, or not at all (none = Unplaced). Leads with an AD ID need no placement. The per-ad tables (adsInRange, activeAds, enrollmentsByAd, cohort, fatigue) and the match rate count ad-id attributed leads only, so the cards carry more leads than the tables." },
     leadTypesInRange: { army: cards.coverage.army, veteran: cards.coverage.veteran, unknown: cards.coverage.unknown, taggedBoth: cards.coverage.taggedBoth, byPipeline: cards.coverage.byPipeline, byTags: cards.coverage.byTags, untyped: cards.coverage.untyped },
     ads: adRows,
     activeAds: table.active.map(toAd),

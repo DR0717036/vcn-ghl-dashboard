@@ -127,6 +127,8 @@ export interface MarketingCheck {
     accounts: SplitCardCheck[];
     all: SplitCardCheck;
     outside: { leads: number; submissions: number; won: number };
+    /** Leads without a usable Meta id by the rule that placed them (none = Unplaced). */
+    placement: { page: number; source: number; tag: number; none: number };
     ngt: { months: number; spend: number; vetSpend: number; vetWon: number; monthSpend: number | null; earnings: number | null; earningsRoas: number | null };
   };
   diffs: string[];
@@ -141,6 +143,9 @@ export interface SplitCardCheck {
   unattrSpend: number;
   noLeadSpend: number;
   unknownTypeSpend: number;
+  attributedAd: number;
+  attributedCoarse: number;
+  placed: number;
   leads: number;
   submissions: number;
   won: number;
@@ -224,7 +229,13 @@ function marketingCheck(range: DateRange, subsTotal: number | null, now: Date = 
   for (const r of cohort.rows) if ((r.cohortWonArmy ?? 0) + (r.cohortWonVeteran ?? 0) + (r.cohortWonUnknown ?? 0) !== (r.cohortWon ?? 0)) diffs.push(`Cohort: ${r.name}: won by type does not add up to won to date`);
   // The split cards (decision #108): parts add up to the whole, the whole plus the outside contacts equals the funnel, spend equals the ad-level spend; the unattributed share is the no-lead share plus the unknown-type share.
   const sc = splitCards(range, cfg, biz, h);
-  const card = (c: (typeof sc)["all"]): SplitCardCheck => ({ masked: c.masked, label: c.label, spend: c.split.total.spend, armySpend: c.split.army.spend, vetSpend: c.split.veteran.spend, unattrSpend: c.split.unattributed.spend, noLeadSpend: c.split.noLeadSpend, unknownTypeSpend: unknownTypeSpend(c.split), leads: c.split.total.leads, submissions: c.split.total.submissions, won: c.split.total.won, lost: c.split.total.lost, revenue: c.split.total.revenue });
+  const card = (c: (typeof sc)["all"]): SplitCardCheck => ({ masked: c.masked, label: c.label, spend: c.split.total.spend, armySpend: c.split.army.spend, vetSpend: c.split.veteran.spend, unattrSpend: c.split.unattributed.spend, noLeadSpend: c.split.noLeadSpend, unknownTypeSpend: unknownTypeSpend(c.split), leads: c.split.total.leads, submissions: c.split.total.submissions, won: c.split.total.won, lost: c.split.total.lost, revenue: c.split.total.revenue, attributedAd: c.attributed.adLevel, attributedCoarse: c.attributed.coarse, placed: c.attributed.placed });
+  // Placement (decision #111): every card's leads are ad-level + coarse + placed; the placed leads across the cards equal the leads the rules placed; the rules' counts plus the ad-id leads equal every lead in the range; the Unplaced row is the "none" count.
+  for (const c of [...sc.accounts, sc.all]) if (c.attributed.adLevel + c.attributed.coarse + c.attributed.placed !== c.split.total.leads) diffs.push(`${c.label}: attributed ${c.attributed.adLevel} + ${c.attributed.coarse} + ${c.attributed.placed} differ from the card's ${c.split.total.leads} leads`);
+  const pc = sc.placement;
+  if (pc.page + pc.source + pc.tag !== sc.all.attributed.placed) diffs.push(`placement: rules placed ${pc.page + pc.source + pc.tag} leads but the cards carry ${sc.all.attributed.placed} placed leads`);
+  if (pc.none !== sc.outside.leads) diffs.push(`placement: ${pc.none} leads unplaced by the rules but the Unplaced row shows ${sc.outside.leads}`);
+  if (sc.all.attributed.adLevel + sc.all.attributed.coarse + pc.page + pc.source + pc.tag + pc.none !== g.all.leads) diffs.push(`placement: ad-id leads ${sc.all.attributed.adLevel + sc.all.attributed.coarse} plus placement counts ${pc.page + pc.source + pc.tag + pc.none} differ from the funnel's ${g.all.leads} leads`);
   diffs.push(...splitDiffs(sumSplits(sc.accounts.map((c) => c.split)), sc.all.split, "split cards: accounts summed vs All accounts"));
   for (const part of ["army", "veteran", "unattributed"] as const) if (Math.abs(sc.all.split[part].spend - sc.accounts.reduce((s, c) => s + c.split[part].spend, 0)) > 0.01) diffs.push(`split cards: ${part} spend does not add up across accounts`);
   if (Math.abs(sc.all.split.army.spend + sc.all.split.veteran.spend + sc.all.split.unattributed.spend - sc.all.split.total.spend) > 0.01) diffs.push(`split cards: Army + Veteran + unattributed spend ${(sc.all.split.army.spend + sc.all.split.veteran.spend + sc.all.split.unattributed.spend).toFixed(2)} differs from the total ${sc.all.split.total.spend.toFixed(2)}`);
@@ -278,7 +289,7 @@ function marketingCheck(range: DateRange, subsTotal: number | null, now: Date = 
       thresholds: table.thresholds.accounts.map((a) => ({ masked: a.masked, cps: a.cps.value, source: a.cps.source })),
       rows: table.rows.map((r) => ({ id: r.id as string, leads: r.leads, army: r.army, veteran: r.veteran, unknown: r.unknown, submissions: r.submissions, won: r.won, metaLeads: r.metaLeads, spend: r.spend })),
     },
-    split: { accounts: sc.accounts.map(card), all: card(sc.all), outside: { leads: sc.outside.leads, submissions: sc.outside.submissions, won: sc.outside.won }, ngt: { months: ngt.months.length, spend: ngt.total.total.spend, vetSpend: ngt.total.veteran.spend, vetWon: ngt.total.veteran.won, monthSpend: ngtMonth ? ngtMonth.split.total.spend : null, earnings: ngt.earnings, earningsRoas: ngt.earningsRoas } },
+    split: { accounts: sc.accounts.map(card), all: card(sc.all), outside: { leads: sc.outside.leads, submissions: sc.outside.submissions, won: sc.outside.won }, placement: sc.placement, ngt: { months: ngt.months.length, spend: ngt.total.total.spend, vetSpend: ngt.total.veteran.spend, vetWon: ngt.total.veteran.won, monthSpend: ngtMonth ? ngtMonth.split.total.spend : null, earnings: ngt.earnings, earningsRoas: ngt.earningsRoas } },
     diffs,
   };
 }

@@ -39,6 +39,8 @@ export interface CmoCard {
   unattributedSplit?: { adsWithNoGhlLeads: number; leadsOfUnknownType: number };
   total: SideNums;
   priorTotal: SideNums;
+  /** How the card's leads were attributed (decision #111). */
+  leadsAttributed?: { byAdId: number; byAdsetOrCampaignIdOnly: number; placedBySourceFormOrTag: number; total: number };
 }
 
 export interface CmoAdRow {
@@ -128,6 +130,8 @@ export interface CmoLiveInput {
   targets?: { set: { cps: number | null; cpwVeteran: number | null; cpwArmy: number | null; updatedAt: string | null }; perAccount: Record<string, unknown>[] };
   cards: CmoCard[];
   outsideTheCards: { leads: number; submissions: number; won: number; lost: number; note: string };
+  /** Leads without a usable Meta id in the range, by the rule that placed them on an account (none = Unplaced). */
+  placement?: { page: number; source: number; tag: number; none: number; note: string };
   leadTypesInRange: { army: number; veteran: number; unknown: number; taggedBoth: number; byPipeline?: number; byTags?: number; untyped?: number };
   /** Every ad with spend or a contact in the range (the By ad table's ad view), submissions first. */
   ads: CmoAdRow[];
@@ -213,6 +217,7 @@ export function buildCmoContext(input: CmoLiveInput, cap: number = CMO_CONTEXT_C
     funnelDefinitions: input.funnelDefinitions,
     accountCards: input.cards.map((c) => ({ account: c.account, adsWithSpend: c.adsWithSpend, army: roundSide(c.army), veteran: roundSide(c.veteran), unattributed: roundSide(c.unattributed), total: roundSide(c.total), priorPeriodTotal: roundSide(c.priorTotal) })),
     outsideTheCards: input.outsideTheCards,
+    placement: input.placement ?? null,
     leadTypesInRange: input.leadTypesInRange,
     ngt: { ...input.ngt, totalSpendFunded: r2(input.ngt.totalSpendFunded), veteranShare: r2(input.ngt.veteranShare), veteran: roundSide(input.ngt.veteran), notEarningSpend: r2(input.ngt.notEarningSpend), earnings: r2(input.ngt.earnings ?? null), earningsRoas: r2(input.ngt.earningsRoas ?? null), months: input.ngt.months.map((m) => ({ ...m, spend: r2(m.spend), veteranSpend: r2(m.veteranSpend), costPerVeteranWon: r2(m.costPerVeteranWon), earnings: r2(m.earnings ?? null), earningsRoas: r2(m.earningsRoas ?? null), notEarning: r2(m.notEarning) })) },
     unknownTypeWons: input.unknownTypeWons ?? [],
@@ -259,7 +264,8 @@ How you speak:
 - Say what you don't know rather than guessing. Never invent an ad, a campaign, a rep, a date or a figure that is not in the data. If the data does not contain what a question needs, say so and ask.
 - Where it helps, frame advice in terms of the offer (what the student gets and what it costs them), the lead magnet (the ad and its form: what it promises and who it attracts), and the constraint (the one step in the funnel that limits the whole: leads, submissions, or wons). Use your own words; no quotes from anyone.
 - Dates and the date range come from the data; "this month" means the range's month. Money is US dollars.
-- Keep the Army / Veteran distinction in view: VCN earns on both, the funder NGT earns only on Veteran results, and "unattributed" spend is spend whose leads are of unknown type or ads with no GHL lead (the data gives the two parts). A lead's type is the pipeline of its most recently updated opportunity, tags only when it has none; the data applies that rule everywhere.
+- Keep the Army / Veteran distinction in view: VCN earns on both, the funder NGT earns only on Veteran results, and "unattributed" spend is spend whose leads are of unknown type or ads with no GHL lead (the data gives the two parts).
+- Two lead populations: the account cards and NGT count every lead (ad-id attributed plus leads placed on an account by source, form name or tag; each card says how many of each), while the per-ad tables, cohort, fatigue and match rate count ad-id attributed leads only. Say which you are reading from, and do not treat the gap between them as lost leads: it is the leads that arrived without an AD ID. A lead's type is the pipeline of its most recently updated opportunity, tags only when it has none; the data applies that rule everywhere.
 - Confidence: every ad row carries confidence "low" or "ok" (the rule is in thresholds.confidence). Whenever you recommend scaling, holding or cutting an ad, state its confidence, and treat low-confidence costs as weak evidence that needs more submissions or wons before acting on them.
 - Tracking gaps: an ad with trackingGap true has GHL leads under the cutoff share of Meta's lead count, so its outcome figures understate reality and the dashboard gives it no verdict. Hold it, say the gap is why, and ask for the tracking to be fixed; never cut or scale it on its outcome numbers.
 - Attribution: per-ad figures are complete only from the date in attribution.completeFrom (earlier leads came through Zapier or manual upload without ad ids). Say so when a range reaches back before it, and lean on the account cards and the funnel for those days.

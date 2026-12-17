@@ -115,6 +115,49 @@ export function splitAd(ad: AdOutcome, value: Record<Side, number>): SplitTotals
   return { army, veteran, unattributed, total, zeroLeadAds: noLeads ? 1 : 0, noLeadSpend: noLeads ? ad.spend : 0, ads: 1 };
 }
 
+function addCounts(a: Counts, b: Counts): void {
+  a.army += b.army;
+  a.veteran += b.veteran;
+  a.unknown += b.unknown;
+}
+
+/** a += b for every count (spend too), returns a. */
+export function addOutcome(a: AdOutcome, b: AdOutcome): AdOutcome {
+  a.spend += b.spend;
+  addCounts(a.leads, b.leads);
+  addCounts(a.submissions, b.submissions);
+  addCounts(a.won, b.won);
+  addCounts(a.lost, b.lost);
+  addCounts(a.appointments, b.appointments);
+  addCounts(a.held, b.held);
+  return a;
+}
+
+/**
+ * One ad account's split (decision #111). `ads` are the account's ads (spend and their id-attributed outcomes); `extras` are outcomes that belong to the account but to no particular ad: contacts known only to an ad set or campaign, and leads placed on the account by source, form or tag (no spend of their own). The spend of ads with no GHL lead stays unattributed (noLeadSpend); the rest of the account's spend is divided by the type shares of ALL the account's leads, ads and extras together; the unknown-type share is unattributed too. Counts are plain sums, revenue = won x value. The All accounts card is the sum of the account splits, so parts still add up.
+ */
+export function accountSplit(ads: Iterable<AdOutcome>, extras: Iterable<AdOutcome>, value: Record<Side, number>): SplitTotals {
+  const s = emptySplit();
+  const all = emptyOutcome();
+  for (const ad of ads) {
+    s.ads += 1;
+    if (ad.spend > 0 && sumCounts(ad.leads) === 0) {
+      s.zeroLeadAds += 1;
+      s.noLeadSpend += ad.spend;
+    }
+    addOutcome(all, ad);
+  }
+  for (const x of extras) addOutcome(all, { ...x, spend: 0 });
+  const attributable = Math.max(0, all.spend - s.noLeadSpend);
+  const sp = splitSpend(attributable, all.leads);
+  const side = (k: Side, spend: number): SideFigures => ({ spend, leads: all.leads[k], submissions: all.submissions[k], won: all.won[k], lost: all.lost[k], revenue: all.won[k] * value[k] });
+  s.army = side("army", sp.army);
+  s.veteran = side("veteran", sp.veteran);
+  s.unattributed = { spend: s.noLeadSpend + sp.unattributed, leads: all.leads.unknown, submissions: all.submissions.unknown, won: all.won.unknown, lost: all.lost.unknown, revenue: 0 };
+  s.total = { spend: all.spend, leads: sumCounts(all.leads), submissions: sumCounts(all.submissions), won: sumCounts(all.won), lost: sumCounts(all.lost), revenue: s.army.revenue + s.veteran.revenue };
+  return s;
+}
+
 function addSide(a: SideFigures, b: SideFigures): void {
   a.spend += b.spend;
   a.leads += b.leads;
