@@ -33,6 +33,8 @@ export interface CmoAnswer {
   systemChars: number;
   durationMs: number;
   stopReason?: string;
+  /** On a failed answer: the text that had arrived before the error or the dropped connection, so it is not lost (saved to the chat and shown). */
+  partialReply?: string;
   /** Tokens the API reported for this answer and the estimated cost from config/assistant.json pricingPerMillion (null when the model has no price there). */
   usage?: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; costUsd: number | null };
 }
@@ -92,7 +94,7 @@ export function prepareCmo(range: DateRange, turns: ChatTurn[], now: Date = new 
 }
 
 /** Ask the CMO. `turns` is the chat so far, ending with the user's new message. */
-export async function askCmo(range: DateRange, turns: ChatTurn[], fetchImpl: typeof fetch = fetch, now: Date = new Date()): Promise<CmoAnswer> {
+export async function askCmo(range: DateRange, turns: ChatTurn[], fetchImpl: typeof fetch = fetch, now: Date = new Date(), onText?: (delta: string, total: string) => void): Promise<CmoAnswer> {
   const t0 = Date.now();
   const cfg = cmoSettings();
   const { system, context, messages } = prepareCmo(range, turns, now);
@@ -113,11 +115,11 @@ export async function askCmo(range: DateRange, turns: ChatTurn[], fetchImpl: typ
       const body = (await res.text()).slice(0, 300).replace(/[\r\n]+/g, " ");
       return { ok: false, reply: "", questions: [], error: `The Anthropic API answered ${res.status}: ${body}`, ...meta, durationMs: Date.now() - t0 };
     }
-    const ev = await readMessageStream(res);
+    const ev = await readMessageStream(res, onText);
     const usedModel = ev.model ?? cfg.model;
     const usage = { ...ev.usage, costUsd: estimateCostUsd(usedModel, ev.usage, cfg.pricing) };
     console.log(`[cmo] ${usedModel}: ${usage.inputTokens} uncached in + ${usage.cacheReadTokens} cache read + ${usage.cacheWriteTokens} cache written, ${usage.outputTokens} out, ${usage.costUsd === null ? "no price configured" : "≈ $" + usage.costUsd.toFixed(3)}, ${Math.round((Date.now() - t0) / 1000)} s, stop ${ev.stopReason ?? "?"}`);
-    if (ev.error) return { ok: false, reply: "", questions: [], error: `The Anthropic API reported an error mid-answer: ${ev.error}`, ...meta, model: usedModel, usage, durationMs: Date.now() - t0 };
+    if (ev.error) return { ok: false, reply: "", questions: [], error: ev.endedEarly ? `The connection to the Anthropic API dropped mid-answer: ${ev.error}` : `The Anthropic API reported an error mid-answer: ${ev.error}`, partialReply: ev.text.trim() || undefined, ...meta, model: usedModel, usage, durationMs: Date.now() - t0 };
     if (ev.stopReason === "refusal") return { ok: false, reply: "", questions: [], error: `The model declined this request (${ev.refusalCategory ?? "no category"}${ev.refusalExplanation ? `: ${ev.refusalExplanation}` : ""}). Rephrase the question.`, ...meta, model: usedModel, usage, durationMs: Date.now() - t0, stopReason: ev.stopReason };
     const text = ev.text.trim();
     if (!text) return { ok: false, reply: "", questions: [], error: `The model returned no text (stop reason ${ev.stopReason ?? "unknown"}; content blocks: ${ev.blockTypes.join(", ") || "none"}). When the stop reason is max_tokens the model's thinking used the whole budget: raise cmoMaxTokens in config/assistant.json or lower cmoEffort.`, ...meta, durationMs: Date.now() - t0, stopReason: ev.stopReason };

@@ -293,3 +293,36 @@ describe("Ask AI · prompt cache blocks (decision #114)", () => {
     assert.equal(a.json.cache.laterTurnsCached, 0);
   });
 });
+
+describe("Ask AI · the answer streams from the first byte (decision #115)", () => {
+  test("dryRun: \"stream\" answers as newline-delimited JSON: start, deltas, then one done frame whose reply equals the joined deltas; nothing is saved", async () => {
+    const before = await call("/api/admin/cmo/chats", { cookie: admin });
+    const res = await fetch(BASE + "/api/admin/cmo/ask", { method: "POST", headers: { cookie: `${COOKIE}=${admin}`, "content-type": "application/json" }, body: JSON.stringify({ dryRun: "stream", range: "this_month", messages: [{ role: "user", content: "stream test" }] }) });
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get("content-type") ?? "", /application\/x-ndjson/);
+    assert.match(res.headers.get("cache-control") ?? "", /no-store/);
+    const text = await res.text();
+    const frames = text
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l));
+    assert.equal(frames[0].type, "start");
+    const deltas = frames.filter((f) => f.type === "delta");
+    assert.ok(deltas.length > 5, `expected several delta frames, got ${deltas.length}`);
+    const done = frames[frames.length - 1];
+    assert.equal(done.type, "done");
+    assert.equal(done.ok, true);
+    assert.equal(done.dryRun, true);
+    assert.equal(deltas.map((d) => d.text).join(""), done.reply, "the streamed text is the answer");
+    assert.deepEqual(done.questions, ["Is the stream readable?"]);
+    assert.equal(frames.filter((f) => f.type === "done").length, 1);
+    const after = await call("/api/admin/cmo/chats", { cookie: admin });
+    assert.equal(after.json.chats.length, before.json.chats.length, "a dry run saves no chat");
+  });
+  test("a rep gets 404 and a visitor 401 before any stream starts", { skip: !rep && "no rep can sign in today" }, async () => {
+    const r = await call("/api/admin/cmo/ask", { cookie: repCookie, method: "POST", json: { dryRun: "stream", range: "this_month", messages: [{ role: "user", content: "x" }] } });
+    assert.equal(r.status, 404);
+    const v = await call("/api/admin/cmo/ask", { method: "POST", json: { dryRun: "stream", range: "this_month", messages: [{ role: "user", content: "x" }] } });
+    assert.equal(v.status, 401);
+  });
+});

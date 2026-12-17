@@ -26,6 +26,8 @@ export interface StoredTurn {
   savedQuestions?: string[];
   model?: string;
   error?: string;
+  /** True when `content` is only the part of the answer that arrived before the model call failed. */
+  partial?: boolean;
   meta?: { chars: number; adsListed: number; adsSummarised: number; truncated: boolean; durationMs: number };
   usage?: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; costUsd: number | null };
 }

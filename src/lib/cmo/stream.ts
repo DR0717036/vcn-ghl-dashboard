@@ -13,12 +13,18 @@ export interface StreamOutcome {
   error: string | null;
   refusalCategory: string | null;
   refusalExplanation: string | null;
+  /** True when the connection dropped before the end event; `text` holds what arrived. */
+  endedEarly?: boolean;
   /** Token usage from message_start (input) and the last message_delta (output); cache reads and writes are input tokens priced apart, kept here for the estimate. */
   usage: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
 }
 
-/** Read a Messages API event stream to the end: the text deltas joined, the model, the stop reason, any error event. */
-export async function readMessageStream(res: Response): Promise<StreamOutcome> {
+/**
+ * Read a Messages API event stream to the end: the text deltas joined, the model, the stop reason, any error event.
+ * `onText` is called with each text delta as it arrives (the route forwards it to the browser). A stream that drops
+ * before the end (network reset, timeout) does not throw: the text so far is kept and `error` says the stream ended early.
+ */
+export async function readMessageStream(res: Response, onText?: (delta: string, total: string) => void): Promise<StreamOutcome> {
   const out: StreamOutcome = { text: "", model: null, stopReason: undefined, blockTypes: [], error: null, refusalCategory: null, refusalExplanation: null, usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 } };
   const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
   if (!res.body) {
@@ -55,7 +61,10 @@ export async function readMessageStream(res: Response): Promise<StreamOutcome> {
       if (b?.type) out.blockTypes.push(b.type);
     } else if (type === "content_block_delta") {
       const d = j.delta as { type?: string; text?: string } | undefined;
-      if (d?.type === "text_delta" && typeof d.text === "string") out.text += d.text;
+      if (d?.type === "text_delta" && typeof d.text === "string") {
+        out.text += d.text;
+        onText?.(d.text, out.text);
+      }
     } else if (type === "message_delta") {
       const d = j.delta as { stop_reason?: string; stop_details?: { category?: string | null; explanation?: string | null } | null } | undefined;
       if (d?.stop_reason) out.stopReason = d.stop_reason;
@@ -75,15 +84,23 @@ export async function readMessageStream(res: Response): Promise<StreamOutcome> {
       out.error = `${e?.type ?? "error"}: ${e?.message ?? "unknown"}`;
     }
   };
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, { stream: true });
-    let idx: number;
-    while ((idx = buf.indexOf("\n\n")) >= 0) {
-      handle(buf.slice(0, idx));
-      buf = buf.slice(idx + 2);
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      let idx: number;
+      while ((idx = buf.indexOf("\n\n")) >= 0) {
+        handle(buf.slice(0, idx));
+        buf = buf.slice(idx + 2);
+      }
     }
+  } catch (e) {
+    const err = e as Error & { cause?: { code?: string; message?: string } };
+    const detail = err.cause?.code || err.cause?.message ? ` (${[err.cause?.code, err.cause?.message].filter(Boolean).join(": ")})` : "";
+    out.error = `the stream ended early after ${out.text.length} characters: ${err.name === "TimeoutError" ? "timed out" : err.message}${detail}`;
+    out.endedEarly = true;
+    return out;
   }
   buf += decoder.decode();
   if (buf.trim()) handle(buf);

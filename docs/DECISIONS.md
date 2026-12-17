@@ -2306,3 +2306,43 @@ the build brief. Newest at the bottom. Each entry has the date it was decided.
     restore round-trip, rename, per-user isolation across two admins, rep
     404 and visitor 401 on every chat route, prune at 200 under an admin
     with an empty list, cleanup, identical cache fingerprints).
+
+115. **Ask AI: the CMO answer streams to the browser from the first byte,
+    with a heartbeat, a Retry button and partial answers kept (owner report
+    2026-12-17).** At 4:58 PM ET the owner's "Audit the dashboard" showed
+    "The CMO did not answer: Failed to fetch". The server had in fact
+    finished all three attempts (asked 4:58:36, 4:59:36 and 5:02:36 PM;
+    answered after 110 s, 134 s and 97 s; $0.80, $0.54 and $0.72) and saved
+    them to the owner's chats, so the drop was between the browser and the
+    server: the route sent nothing until the whole answer was ready, and an
+    idle response of over a minute was closed on the way (the same 60-second
+    idle pattern seen earlier between the server and the Anthropic API,
+    decision #109). The deploy of 0c0791c had finished at about 4:55 PM, so
+    it was not the restart. Railway's logs could not be read from this
+    machine (no Railway CLI or token here); the GitHub commit statuses gave
+    the deploy timing and the saved chats the request timing.
+    Fix: a real ask now answers as newline-delimited JSON
+    (src/lib/cmo/ndjson.ts) written from the first byte: a start frame, a
+    ping every 10 seconds while the model thinks, a delta frame for each
+    piece of text as the Anthropic stream delivers it, then one done frame
+    carrying the same fields the JSON answer had (plus chatId and
+    chatTitle). Headers: application/x-ndjson, cache-control no-store
+    no-transform, x-accel-buffering no; the route exports maxDuration 300
+    for hosts that enforce one (Railway does not). The exchange is saved to
+    the chat before the done frame whether or not the browser is still
+    listening; when the model call fails mid-answer (dropped connection,
+    timeout, API error) the text that arrived is saved as a partial turn
+    and returned as partialReply. The page shows the text live as it
+    streams, shows a partial answer above the error when there is one, and
+    every failed answer has a Retry button: it first reloads the saved chat
+    and, if the server finished the answer meanwhile, simply shows it at no
+    cost; otherwise it asks the same question again in the same chat,
+    replacing the failed turn. dryRun: "stream" exercises the framing with a
+    canned answer and no model call. Tests: tests/cmo.test.mjs (frames
+    round-trip through chunks split at any size, foreign lines skipped,
+    flush; the stream reader forwards each delta and keeps the text when
+    the connection drops, with the reason) and tests/cmo-routes.test.mjs
+    (the stream dry run: headers, start, deltas joined equal the reply, one
+    done frame, nothing saved; rep 404 and visitor 401 before any stream).
+    Measured locally: a short real question streamed 23 text frames and
+    completed normally.

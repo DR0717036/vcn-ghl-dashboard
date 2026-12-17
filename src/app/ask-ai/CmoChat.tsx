@@ -16,6 +16,7 @@ import { useEffect, useRef, useState } from "react";
 import type { CmoPrompt } from "@/lib/cmo/context";
 import { inlineSpans, parseMarkdown, type Block } from "@/lib/cmo/markdown";
 import { CHAT_GROUPS, chatGroup } from "@/lib/cmo/chatRules";
+import { NdjsonParser } from "@/lib/cmo/ndjson";
 
 interface Turn {
   role: "user" | "assistant";
@@ -28,6 +29,10 @@ interface Turn {
   savedQuestions?: string[];
   model?: string;
   error?: string;
+  /** True when `content` is only the part of the answer that arrived before the failure. */
+  partial?: boolean;
+  /** Set on a failed answer: the question to ask again with the Retry button. */
+  retry?: { content: string; title: string };
   meta?: { chars: number; adsListed: number; adsSummarised: number; truncated: boolean; durationMs: number };
   /** Tokens the API reported and the estimated cost (config/assistant.json pricingPerMillion). */
   usage?: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; costUsd: number | null };
@@ -263,6 +268,8 @@ export default function CmoChat({ rangeKey, from, to, rangeLabel, prompts, model
   const [chats, setChats] = useState<ChatSummary[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [loading, setLoading] = useState<string | null>(null);
+  /** The answer text streamed so far while the CMO is still writing. */
+  const [live, setLive] = useState("");
   const [listError, setListError] = useState<string | null>(null);
   const activeRef = useRef<string | null>(null);
   activeRef.current = activeId;
@@ -351,23 +358,69 @@ export default function CmoChat({ rangeKey, from, to, rangeLabel, prompts, model
     }
   }
 
-  async function ask(text: string, title: string) {
+  /**
+   * Ask the CMO. The route answers as a newline-delimited JSON stream from the first byte (a heartbeat while the model
+   * thinks, the text as it arrives, then a done frame), so the answer shows live and no proxy sees an idle connection.
+   * `prior` is the chat to send (for a retry: the turns up to and including the question being re-asked).
+   */
+  async function ask(text: string, title: string, prior: Turn[] = turns) {
     const content = text.trim();
     if (!content || busy) return;
-    const next: Turn[] = [...turns, { role: "user", content, title, at: new Date().toISOString() }];
+    const next: Turn[] = [...prior, { role: "user", content, title, at: new Date().toISOString() }];
     setTurns(next);
     setDraft("");
     setBusy(title);
+    setLive("");
     const chatId = activeRef.current;
+    let partial = "";
+    let done: Record<string, unknown> | null = null;
+    const fail = (why: string) =>
+      setTurns([
+        ...next,
+        { role: "assistant", content: partial, title, error: why, partial: partial.length > 0, retry: { content, title }, at: new Date().toISOString() },
+      ]);
     try {
       const res = await fetch("/api/admin/cmo/ask", {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", accept: "application/x-ndjson" },
         body: JSON.stringify({ messages: next.map((t) => ({ role: t.role, content: t.content })), range: rangeKey, from, to, chatId, title }),
       });
-      const body = (await res.json()) as {
+      if (!res.ok || !res.body) {
+        let msg = `The CMO did not answer (${res.status}).`;
+        try {
+          const j = (await res.json()) as { error?: string };
+          if (j.error) msg = j.error;
+        } catch {
+          /* not JSON */
+        }
+        fail(msg);
+        return;
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      const parser = new NdjsonParser();
+      const take = (frames: ReturnType<NdjsonParser["feed"]>) => {
+        for (const f of frames) {
+          if (f.type === "delta") {
+            partial += f.text;
+            setLive(partial);
+          } else if (f.type === "done") done = f as Record<string, unknown>;
+        }
+      };
+      for (;;) {
+        const { done: end, value } = await reader.read();
+        if (end) break;
+        take(parser.feed(decoder.decode(value, { stream: true })));
+      }
+      take(parser.flush());
+      if (!done) {
+        fail("The connection dropped before the answer finished. The server keeps writing the answer to this chat; Retry checks there first before asking again.");
+        return;
+      }
+      const body = done as {
         ok?: boolean;
         reply?: string;
+        partialReply?: string;
         questions?: string[];
         model?: string;
         error?: string;
@@ -385,17 +438,54 @@ export default function CmoChat({ rangeKey, from, to, rangeLabel, prompts, model
           /* storage blocked */
         }
       }
-      if (!res.ok || !body.ok) {
-        setTurns([...next, { role: "assistant", content: "", title, error: body.error ?? `The CMO did not answer (${res.status}).`, at: new Date().toISOString() }]);
+      if (!body.ok) {
+        partial = body.partialReply ?? partial;
+        setTurns([
+          ...next,
+          { role: "assistant", content: partial, title, error: body.error ?? "The CMO did not answer.", partial: partial.length > 0, retry: { content, title }, model: body.model, usage: body.usage, at: new Date().toISOString() },
+        ]);
         return;
       }
       setTurns([...next, { role: "assistant", content: body.reply ?? "", title, questions: body.questions ?? [], model: body.model, usage: body.usage, at: new Date().toISOString(), meta: body.context ? { ...body.context, durationMs: body.durationMs ?? 0 } : undefined }]);
     } catch (e) {
-      setTurns([...next, { role: "assistant", content: "", title, error: `The CMO did not answer: ${(e as Error).message}`, at: new Date().toISOString() }]);
+      fail(`The connection dropped (${(e as Error).message}). The server keeps writing the answer to this chat; Retry checks there first before asking again.`);
     } finally {
       setBusy(null);
+      setLive("");
       void refreshList();
     }
+  }
+
+  /**
+   * Retry the failed answer at turn `i`: if the server finished it meanwhile (the browser dropped, not the model), the
+   * saved chat already holds the answer and is simply reopened at no cost; otherwise the same question is asked again
+   * in the same chat, replacing the failed turn.
+   */
+  async function retry(i: number) {
+    const failed = turns[i];
+    if (!failed?.retry || busy) return;
+    const id = activeRef.current;
+    if (id) {
+      try {
+        const res = await fetch(`/api/admin/cmo/chats/${encodeURIComponent(id)}`);
+        const body = (await res.json()) as { ok?: boolean; chat?: { turnList: Turn[] } };
+        const saved = body.chat?.turnList ?? [];
+        const last = saved[saved.length - 1];
+        const ours = turns.slice(0, i).filter((t) => t.role === "user").length;
+        const theirs = saved.filter((t) => t.role === "user").length;
+        if (res.ok && last && last.role === "assistant" && !last.error && theirs >= ours) {
+          setTurns(saved);
+          return;
+        }
+      } catch {
+        /* fall through to asking again */
+      }
+    }
+    // Drop the failed answer and its question, then ask the same question again in the same chat.
+    const before = turns.slice(0, i);
+    const prior = before.length && before[before.length - 1].role === "user" ? before.slice(0, -1) : before;
+    setTurns(prior);
+    await ask(failed.retry.content, failed.retry.title, prior);
   }
 
   const lastUserTitle = (i: number): string => {
@@ -466,8 +556,23 @@ export default function CmoChat({ rangeKey, from, to, rangeLabel, prompts, model
                   {t.usage ? usageLine(t.usage) : ""}
                 </div>
                 {t.error ? (
-                  <div className="callout callout-bad">
-                    <b>No answer.</b> {t.error}
+                  <div data-cmo-failed>
+                    {t.partial && t.content ? (
+                      <div className="cmo-bubble cmo-answer cmo-partial">
+                        <Blocks blocks={parseMarkdown(t.content)} />
+                        <p className="note">The answer stopped here.</p>
+                      </div>
+                    ) : null}
+                    <div className="callout callout-bad">
+                      <b>{t.partial ? "Partial answer." : "No answer."}</b> {t.error}
+                      {t.retry ? (
+                        <div className="cmo-row">
+                          <button type="button" className="btn btn-secondary" onClick={() => retry(i)} disabled={busy !== null} data-cmo-retry>
+                            Retry
+                          </button>
+                        </div>
+                      ) : null}
+                    </div>
                   </div>
                 ) : (
                   <>
@@ -506,7 +611,13 @@ export default function CmoChat({ rangeKey, from, to, rangeLabel, prompts, model
           {busy ? (
             <div className="cmo-turn cmo-assistant">
               <div className="cmo-who">CMO</div>
-              <div className="cmo-bubble cmo-thinking">Reading the numbers for {rangeLabel} and writing… usually 20 to 60 seconds.</div>
+              {live ? (
+                <div className="cmo-bubble cmo-answer cmo-live" data-cmo-live>
+                  <Blocks blocks={parseMarkdown(live)} />
+                </div>
+              ) : (
+                <div className="cmo-bubble cmo-thinking">Reading the numbers for {rangeLabel} and thinking… the text appears here as it is written, usually within 20 to 60 seconds.</div>
+              )}
             </div>
           ) : null}
         </div>

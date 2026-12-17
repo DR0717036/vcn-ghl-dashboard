@@ -380,3 +380,52 @@ describe("Saved CMO chats (decision #114): titles and list groups", () => {
     assert.equal(rules.weekMondayKey(new Date("2026-12-21T00:30:00-05:00")), "2026-12-21");
   });
 });
+
+// ---- decision #115: the answer stream to the browser ------------------------------------------------------
+
+const nd = await import(pathToFileURL(path.join(ROOT, "src/lib/cmo/ndjson.ts")).href);
+const streamMod = await import(pathToFileURL(path.join(ROOT, "src/lib/cmo/stream.ts")).href);
+
+describe("CMO answer stream (decision #115): NDJSON frames and a dropped model stream", () => {
+  test("frames round-trip through chunks split at any byte; blank and foreign lines are skipped; the last line flushes", () => {
+    const frames = [{ type: "start", chatId: null }, { type: "ping", t: 10 }, { type: "delta", text: "He said \"hi\"\nand left" }, { type: "done", ok: true, reply: "x" }];
+    const wire = frames.map((f) => nd.encodeFrame(f)).join("") + "not json\n" + '{"type":"done","ok":false}';
+    for (const size of [1, 7, 64, 10_000]) {
+      const p = new nd.NdjsonParser();
+      const got = [];
+      for (let i = 0; i < wire.length; i += size) got.push(...p.feed(wire.slice(i, i + size)));
+      got.push(...p.flush());
+      assert.deepEqual(got.slice(0, 4), frames, `chunk size ${size}`);
+      assert.deepEqual(got[4], { type: "done", ok: false }, "the unterminated last line comes out on flush");
+      assert.equal(got.length, 5);
+    }
+    assert.equal(nd.HEARTBEAT_MS, 10_000);
+  });
+  test("readMessageStream forwards each text delta and keeps the text when the connection drops mid-answer", async () => {
+    const enc = new TextEncoder();
+    const ev = (o) => enc.encode(`event: x\ndata: ${JSON.stringify(o)}\n\n`);
+    // Pull-based so each chunk is read before the next; an errored stream would discard anything still queued.
+    const chunks = [
+      ev({ type: "message_start", message: { model: "claude-fable-5-2", usage: { input_tokens: 10, cache_read_input_tokens: 500 } } }),
+      ev({ type: "content_block_delta", delta: { type: "text_delta", text: "First part. " } }),
+      ev({ type: "content_block_delta", delta: { type: "text_delta", text: "Second part." } }),
+    ];
+    const body = new ReadableStream({
+      pull(c) {
+        if (chunks.length) c.enqueue(chunks.shift());
+        else c.error(Object.assign(new Error("socket hang up"), { cause: { code: "ECONNRESET" } }));
+      },
+    });
+    const seen = [];
+    const out = await streamMod.readMessageStream(new Response(body), (d, total) => seen.push([d, total]));
+    assert.deepEqual(seen, [
+      ["First part. ", "First part. "],
+      ["Second part.", "First part. Second part."],
+    ]);
+    assert.equal(out.text, "First part. Second part.");
+    assert.equal(out.endedEarly, true);
+    assert.match(out.error, /ended early after 24 characters: socket hang up \(ECONNRESET\)/);
+    assert.equal(out.model, "claude-fable-5-2");
+    assert.equal(out.usage.cacheReadTokens, 500);
+  });
+});

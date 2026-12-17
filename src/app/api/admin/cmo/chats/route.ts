@@ -31,6 +31,7 @@ function sanitiseTurn(raw: unknown, at: string): StoredTurn | null {
   if (model) out.model = model;
   const error = str(t.error, 2000);
   if (error) out.error = error;
+  if (t.partial === true) out.partial = true;
   if (t.meta && typeof t.meta === "object") {
     const m = t.meta as Record<string, unknown>;
     const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);

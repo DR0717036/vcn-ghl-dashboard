@@ -7554,3 +7554,15 @@ tr.mkt-fatigued td {
   opacity: 0.7;
   padding: var(--s-2);
 }
+
+/* Ask AI · live and partial answers (decision #115) */
+.cmo-live {
+  border-left: 2px solid var(--accent, #f5c242);
+}
+.cmo-partial {
+  opacity: 0.85;
+  margin-bottom: var(--s-2);
+}
+.cmo-partial .note {
+  font-style: italic;
+}
