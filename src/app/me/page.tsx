@@ -12,7 +12,7 @@
 
 import { getState, latestSyncRuns } from "@/lib/db";
 import { fmtDateTime, fmtRange, isRangeKey, resolveRange, type RangeKey } from "@/lib/dates";
-import { semesterFor, semesterQuery, semesters } from "@/lib/mapping-config";
+import { semesterChoice, semesterDefaultsText, semesterPickerOptions, semesterQuery } from "@/lib/mapping-config";
 import { computeRepActivity } from "@/lib/me/activity";
 import { computeRepAppointmentSection } from "@/lib/me/appointments";
 import { requireRepView } from "@/lib/me/context";
@@ -68,12 +68,14 @@ export default async function MePage({ searchParams }: { searchParams: Promise<S
   const lastRun = latestSyncRuns(CORE_SYNC_KIND, 1)[0];
   const diskWarning = getState("disk_warning");
   const hasData = Boolean(cov.lastCoreSyncOkAt);
-  // The Veteran cards of My submissions and the IAU column of the leaderboard show the chosen semester, like the admin's (?semester=KEY; the default otherwise).
-  const semester = semesterFor(first(sp.semester));
+  // The Veteran cards of My submissions and the IAU column of the leaderboard show the chosen semester, like the admin's (?semester=KEY names one for
+  // every card; otherwise IAU App Submitted shows the submissions default and Accepted / Enrolled Won the outcomes default, config/ghl-mapping.json).
+  const choice = semesterChoice(first(sp.semester), now);
+  const semester = choice.submissions;
   // Names the selected range (and rep, for an admin viewing as) for the rep's drilldown requests.
   const asQuery = view.viewingAs ? `&as=${encodeURIComponent(view.userId)}` : "";
-  const rangeQuery = new URLSearchParams({ range: key, ...(key === "custom" && from ? { from } : {}), ...(key === "custom" && to ? { to } : {}) }).toString() + semesterQuery(semester) + asQuery;
-  const mySubmissions = computeMySubmissions(view.rep, range, semester);
+  const rangeQuery = new URLSearchParams({ range: key, ...(key === "custom" && from ? { from } : {}), ...(key === "custom" && to ? { to } : {}) }).toString() + semesterQuery(choice) + asQuery;
+  const mySubmissions = computeMySubmissions(view.rep, range, semester, choice.outcomes);
   const activity = computeRepActivity(view.rep, range);
   const overview = computeRepOverview(view.rep, now);
   const pace = computeRepPace(view.rep, now);
@@ -86,8 +88,8 @@ export default async function MePage({ searchParams }: { searchParams: Promise<S
   const invoices = showInvoices ? repInvoices(view.rep, now) : null;
   const sections = showInvoices ? ME_SECTIONS : ME_SECTIONS.filter((s) => s.id !== "me-invoices");
   const sec = (id: string) => sections.find((s) => s.id === id)!;
-  const semesterOptions = semesters().map((s) => ({ key: s.key, label: s.label, isDefault: Boolean(s.default) }));
-  const semesterHint = "Switches the three Veteran cards of My submissions and the IAU App tiles of the leaderboard to the chosen semester; combined submissions always count every semester.";
+  const semesterOptions = semesterPickerOptions(choice);
+  const semesterHint = `Switches the three Veteran cards of My submissions and the IAU App tiles of the leaderboard to the chosen semester; combined submissions always count every semester. ${semesterDefaultsText(choice.defaults)}`;
 
   return (
     <>
@@ -135,7 +137,7 @@ export default async function MePage({ searchParams }: { searchParams: Promise<S
       <section className="band band-dark" id={sec("me-submissions").id}>
         <div className="band-inner">
           <BandHeading s={sec("me-submissions")} />
-          <SubmissionsSection d={mySubmissions} rangeQuery={rangeQuery} rangeLabel={range.label} semesterOptions={semesterOptions} semesterHint={semesterHint} />
+          <SubmissionsSection d={mySubmissions} rangeQuery={rangeQuery} rangeLabel={range.label} semesterOptions={semesterOptions} semesterActive={choice.active} semesterHint={semesterHint} />
         </div>
       </section>
 

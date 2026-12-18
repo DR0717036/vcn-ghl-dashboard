@@ -9,7 +9,7 @@
 import { fmtDateTime, fmtRangeShort, nyDayKey, type DateRange } from "@/lib/dates";
 import { getDb, getState, lastSuccessfulSync } from "@/lib/db";
 import { goalFor } from "@/lib/goals";
-import { mappingConfig } from "@/lib/mapping-config";
+import { mappingConfig, semesterDefaults, semesterDefaultsText, semesters } from "@/lib/mapping-config";
 import { businessConfig } from "@/lib/marketing/business";
 import { marketingConfig } from "@/lib/marketing/config";
 import { LEAD_TYPE_RULE_TEXT } from "@/lib/marketing/leadType";
@@ -20,6 +20,8 @@ import type { AdTableRow } from "@/lib/marketing/tableRows";
 import { wonEventsBetween } from "@/lib/commission";
 import { activeReps, monthlyQuotaFor, repSettingsOn, type Rep } from "@/lib/reps";
 import { submissionLedger } from "@/lib/submissions";
+import { wonListFor } from "@/lib/wonCards";
+import { computeMilestoneByKey } from "@/lib/milestones";
 import { CORE_SYNC_KIND } from "@/lib/sync/core";
 import type { CmoAdRow, CmoCard, CmoCohortRow, CmoFatigueRow, CmoLiveInput, CmoRepRow, SideNums } from "./context";
 
@@ -104,12 +106,33 @@ export function repFunnel(range: DateRange): CmoRepRow[] {
   return rows.sort((a, b) => b.submissions - a.submissions || b.won - a.won || a.rep.localeCompare(b.rep));
 }
 
+/** The Veteran semesters for the CMO (decision #117): the defaults in force today and each semester's submitted / accepted / won inside the range. */
+function semesterBlock(range: DateRange, now: Date): NonNullable<CmoLiveInput["semesters"]> {
+  const d = semesterDefaults(now);
+  const rows = semesters().map((s) => {
+    const defaultFor = d.submissions.key === s.key && d.outcomes.key === s.key ? ("both" as const) : d.submissions.key === s.key ? ("submissions" as const) : d.outcomes.key === s.key ? ("outcomes" as const) : null;
+    const window = s.submissionsClosed ? `applications closed ${s.submissionsClosed}` : s.submissionsFrom ? `applications since ${s.submissionsFrom}` : null;
+    return {
+      key: s.key,
+      label: s.label,
+      submitted: computeMilestoneByKey(s.submittedKey, range)?.achieved ?? null,
+      accepted: computeMilestoneByKey(s.acceptedKey, range)?.achieved ?? null,
+      won: wonListFor(range, "veteran", s).length,
+      applicationsOpen: !s.submissionsClosed || nyDayKey(now) <= s.submissionsClosed,
+      window,
+      defaultFor,
+    };
+  });
+  return { current: { submissions: d.submissions.key, outcomes: d.outcomes.key, through: d.through, note: semesterDefaultsText(d) }, rows };
+}
+
 const FUNNEL_DEFINITIONS: Record<string, string> = {
   leads: "Contacts created in the range (by contact id). A lead belongs to an ad when the contact carries that ad's AD ID (Adset ID, then Campaign ID, when the AD ID is missing). A contact with no usable Meta id is placed on an ad account for the cards by its source's page name, its Zapier source / form name, or its tag (config/marketing.json placement); one no rule can place is 'Unplaced'. Such contacts are outside the per-ad tables but inside the cards (when placed) and the funnel totals. Most leads before the attribution-complete date have no AD ID.",
   leadType: LEAD_TYPE_RULE_TEXT,
   spendSplit: "Per ad account (the cards and NGT), spend by ad (decision #116): an ad's spend goes to the types of its own ad-id attributed GHL leads; a tracking-gap ad (Meta reports leads, GHL id-leads under the cutoff share) has its spend assigned to the account's no-id leads (placed by source / form / tag, or known only to an ad set or campaign) by those leads' type shares, in proportion to each gap ad's Meta lead count (spendRule.gapSpendAssignedToNoIdLeads); an ad with spend and no lead at all is unattributed, and so is the unknown-type leads' share. Lead-count share over every lead is used only when an account has no-id leads but no tracking-gap ad (spendRule.fallbackLeadShareSpend). Revenue per won follows the same rule.",
   trailing: "cpwTrailing (ad rows) and trailing.cpw (cards) = spend ÷ wons over the trailing window (thresholds.trailingDays, ending today): the headline cost per won. cpw = the range's spend ÷ the wons landed in the range (lags spend). confidence and the best badges read the trailing window.",
-  submissions: "The first entry per contact into CA 101 Submitted (Army CA) or an IAU App Submitted stage (Veteran G.I. Bill) inside the range, credited to the opportunity owner at the time.",
+  submissions: "The first entry per contact into CA 101 Submitted (Army CA) or an IAU App Submitted stage (Veteran G.I. Bill, any semester) inside the range, credited to the opportunity owner at the time.",
+  semesters: "semesters.rows gives each Veteran G.I. Bill semester's IAU App Submitted / Accepted / Enrolled Won inside the range. A submission, acceptance or won belongs to the semester its GHL stage names, never to a date window; a contact with markers in both Spring Sessions belongs to the one of its most recent stage change. semesters.current names the default semester per figure family today: IAU App Submitted figures default to current.submissions; Accepted and Enrolled Won default to current.outcomes through the day current.through, then switch. Quotas and the rep funnel count every semester once per contact.",
   won: "The first time an opportunity in a program pipeline reached status won inside the range (a count, by opportunity id).",
   lost: "A lead created in the range whose live opportunity (program pipelines first, latest updated) has status lost.",
   appointments: "appointments = appointments booked (not deleted, any status) for the leads in the row; held = those marked showed.",
@@ -232,6 +255,7 @@ export function cmoLiveInput(range: DateRange, now: Date = new Date()): CmoLiveI
       months: ngt.months.map((m) => ({ month: m.label, partial: m.partial, spend: m.split.total.spend, veteranSpend: m.split.veteran.spend, veteranLeads: m.split.veteran.leads, veteranSubmissions: m.split.veteran.submissions, veteranWon: m.split.veteran.won, costPerVeteranWon: m.metrics.veteran.cpw, earnings: m.earnings, earningsRoas: m.earningsRoas, vcnVeteranRevenue: m.split.veteran.revenue, notEarning: m.split.army.spend + m.split.unattributed.spend })),
     },
     reps: repFunnel(range),
+    semesters: semesterBlock(range, now),
     funnelDefinitions: FUNNEL_DEFINITIONS,
   };
 }

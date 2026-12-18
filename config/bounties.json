@@ -1,5 +1,5 @@
 {
-  "_comment": "Bounties shown on the rep dashboard (My overview, Bounties card), the admin Rep Performance section, and the Sunday report (owner request 2026-11-18, docs/DECISIONS.md #91). Edit this file, not the code. Amounts are USD. Counts come from the same milestone events as the scorecard (first entry per contact into CA 101 submitted or an IAU App Submitted stage, credited to the opportunity owner at the event); nothing here writes to GHL. weekly: the first rep in a Monday-to-Sunday week (New York) to reach `target` combined submissions (CA 101 + IAU App for every semester, mixed) claims it; it resets every Monday; winners are kept in the cache (bounty_claims) from the week containing `since` onward. semester: the rep with the most IAU App Submitted entries for the semester named by `semester` (a key from config/ghl-mapping.json semesters.list) between `from` (optional; default: since milestone tracking began) and `to` (optional; default: today). Set enabled to false to hide a bounty.",
+  "_comment": "Bounties shown on the rep dashboard (My overview, Bounties card), the admin Rep Performance section, and the Sunday report (owner request 2026-11-18, docs/DECISIONS.md #91; semester races 2026-12-17, #117). Edit this file, not the code. Amounts are USD. Counts come from the same milestone events as the scorecard (first entry per contact into CA 101 submitted or an IAU App Submitted stage, credited to the opportunity owner at the event; wons = opportunity status won in the semester's Enrolled Won stage, credited to the owner at the won event); nothing here writes to GHL. weekly: the first rep in a Monday-to-Sunday week (New York) to reach `target` combined submissions (CA 101 + IAU App for every semester, mixed) claims it; it resets every Monday; winners are kept in the cache (bounty_claims) from the week containing `since` onward. semesters: one race per entry: the rep with the most `counts` (\"submitted\" = IAU App Submitted entries, \"won\" = Enrolled / Won) for the semester named by `semester` (a key from config/ghl-mapping.json semesters.list) between `from` (optional; default: since milestone tracking began) and `to` (optional, a New York day, inclusive; default: open-ended). A race whose `to` has passed is final and stays listed with its winner. Set enabled to false to hide a bounty.",
   "weekly": {
     "enabled": true,
     "amount": 200,
@@ -8,10 +8,22 @@
     "counts": "IAU App Submitted + Army CA 101 submitted, mixed",
     "since": "2026-11-16"
   },
-  "semester": {
-    "enabled": true,
-    "amount": 1500,
-    "semester": "SS1-2027",
-    "title": "most IAU App Submissions for Spring Session 1"
-  }
+  "semesters": [
+    {
+      "enabled": true,
+      "amount": 1500,
+      "semester": "SS1-2027",
+      "counts": "submitted",
+      "title": "most IAU App Submissions for Spring Session 1",
+      "to": "2026-12-31"
+    },
+    {
+      "enabled": true,
+      "amount": 1500,
+      "semester": "SS2-2027",
+      "counts": "won",
+      "title": "most IAU enrollments for Spring Session 2",
+      "from": "2026-12-14"
+    }
+  ]
 }

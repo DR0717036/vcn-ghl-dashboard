@@ -3,6 +3,8 @@
 // fiscal year, semester, pipeline, or stage changes.
 
 import raw from "../../config/ghl-mapping.json";
+import { addDays, fmtDay, parseNyDay } from "@/lib/dates";
+import { defaultsAt, type SemesterDefaultsConfig } from "@/lib/semesterRules";
 
 export type ProgramKey = "army" | "veteran";
 
@@ -68,7 +70,7 @@ export interface MappingConfig {
   /** Live dump of every pipeline and stage at generation time. */
   pipelines: { id: string; name: string; stages: { id: string; name: string; position?: number }[] }[];
   /** Veteran semesters the Submissions section can switch between. */
-  semesters: { _comment?: string; list: Semester[] };
+  semesters: { _comment?: string; list: Semester[]; defaults?: SemesterDefaultsConfig };
 }
 
 /** One Veteran G.I. Bill semester: its reporting group and the milestone keys of its application path. */
@@ -81,32 +83,140 @@ export interface Semester {
   submittedKey: string;
   acceptedKey: string;
   wonKey: string;
-  signedStageId: string;
+  /** The funnel-only "IAU App Signed" stage; null when GHL has none for the semester. */
+  signedStageId: string | null;
+  /** Contact tags that also mark the semester (informational: the stage names the semester). */
+  tags?: string[];
+  /** Semesters sharing a group are exclusive: a contact with markers in two of them belongs to the one of its most recent stage change. */
+  conflictGroup?: string | null;
+  /** The semester's application window (New York days), for labels only. */
+  submissionsFrom?: string | null;
+  submissionsClosed?: string | null;
+  /** Unused since 2026-12-17 (the defaults block decides); kept so an old config still loads. */
   default?: boolean;
 }
 
-/** Every configured semester, default first. */
+export type SemesterMetricKind = "submissions" | "outcomes";
+
+/** Every configured semester, the submissions default first, then config order. */
 export function semesters(): Semester[] {
   const list = mappingConfig.semesters?.list ?? [];
-  return [...list].sort((a, b) => Number(Boolean(b.default)) - Number(Boolean(a.default)));
+  const sub = mappingConfig.semesters?.defaults?.submissions;
+  return [...list].sort((a, b) => Number(b.key === sub) - Number(a.key === sub));
 }
 
-export function defaultSemester(): Semester {
+export function semesterByKey(key: string | null | undefined): Semester | undefined {
+  if (!key) return undefined;
+  const k = key.trim().toLowerCase();
+  return semesters().find((s) => s.key.toLowerCase() === k);
+}
+
+/** The semester whose submitted, accepted or won milestone key this is. */
+export function semesterOfMilestoneKey(milestoneKey: string): Semester | undefined {
+  return semesters().find((s) => s.submittedKey === milestoneKey || s.acceptedKey === milestoneKey || s.wonKey === milestoneKey);
+}
+
+const nyDayEnd = (day: string): Date | undefined => {
+  const d = parseNyDay(day);
+  return d ? addDays(d, 1) : undefined;
+};
+
+export interface SemesterDefaults {
+  /** The semester the IAU App Submitted figures show when the URL names none. */
+  submissions: Semester;
+  /** The semester the IAU App Accepted and Enrolled / Won figures show when the URL names none. */
+  outcomes: Semester;
+  /** True while the two differ (Spring Session 2 submissions, Spring Session 1 accepted / won through Dec 31, 2026). */
+  mixed: boolean;
+  /** The last New York day the outcomes default stays on its first semester, and the semester it switches to; null when no switch is configured. */
+  through: string | null;
+  then: Semester | null;
+  switched: boolean;
+}
+
+/**
+ * The default semester of each metric family at `now` (config/ghl-mapping.json
+ * semesters.defaults; owner rule 2026-12-17): IAU App Submitted figures
+ * default to `submissions`; IAU App Accepted and Enrolled / Won figures
+ * default to `outcomes.key` through the New York day `outcomes.through` and
+ * to `outcomes.then` from the next day on. The dates live in the config.
+ */
+export function semesterDefaults(now: Date = new Date()): SemesterDefaults {
   const list = semesters();
   if (list.length === 0) throw new Error("config/ghl-mapping.json has no semesters.list entry.");
-  return list[0];
+  const cfg = mappingConfig.semesters?.defaults ?? { submissions: list[0].key, outcomes: { key: list[0].key } };
+  const d = defaultsAt(cfg, now, nyDayEnd);
+  const pick = (key: string): Semester => {
+    const s = semesterByKey(key);
+    if (!s) throw new Error(`config/ghl-mapping.json semesters.defaults names "${key}", which is not in semesters.list.`);
+    return s;
+  };
+  const submissions = pick(d.submissions);
+  const outcomes = pick(d.outcomes);
+  return { submissions, outcomes, mixed: submissions.key !== outcomes.key, through: d.through, then: d.then ? pick(d.then) : null, switched: d.switched };
 }
 
-/** The semester named by a ?semester= value, or the default when missing or unknown. */
-export function semesterFor(key: string | undefined | null): Semester {
-  if (!key) return defaultSemester();
-  const k = key.trim().toLowerCase();
-  return semesters().find((s) => s.key.toLowerCase() === k) ?? defaultSemester();
+/** The default semester for one metric family (IAU App Submitted = "submissions"; Accepted and Enrolled / Won = "outcomes"). */
+export function defaultSemester(kind: SemesterMetricKind = "submissions", now: Date = new Date()): Semester {
+  return semesterDefaults(now)[kind];
 }
 
-/** Query-string fragment naming a semester, empty for the default (keeps default URLs clean). */
-export function semesterQuery(s: Semester): string {
-  return s.default ? "" : `&semester=${encodeURIComponent(s.key)}`;
+/** The semester named by a ?semester= value, or the family's default when missing or unknown. */
+export function semesterFor(key: string | undefined | null, kind: SemesterMetricKind = "submissions", now: Date = new Date()): Semester {
+  return semesterByKey(key) ?? defaultSemester(kind, now);
+}
+
+/** What a page shows after reading ?semester=: the explicit choice (both families) or each family's default. */
+export interface SemesterChoice {
+  /** The semester named in the URL, or null when the page shows the defaults. */
+  explicit: Semester | null;
+  /** The semester of the IAU App Submitted figures. */
+  submissions: Semester;
+  /** The semester of the IAU App Accepted and Enrolled / Won figures. */
+  outcomes: Semester;
+  defaults: SemesterDefaults;
+  /** The dropdown's value: the explicit key, or "" for the defaults when they differ, or the shared default's key. */
+  active: string;
+}
+
+export function semesterChoice(key: string | undefined | null, now: Date = new Date()): SemesterChoice {
+  const defaults = semesterDefaults(now);
+  const explicit = semesterByKey(key) ?? null;
+  return {
+    explicit,
+    submissions: explicit ?? defaults.submissions,
+    outcomes: explicit ?? defaults.outcomes,
+    defaults,
+    active: explicit ? explicit.key : defaults.mixed ? "" : defaults.submissions.key,
+  };
+}
+
+/** Query-string fragment naming a semester, empty for the defaults (keeps default URLs clean). */
+export function semesterQuery(s: Semester | SemesterChoice): string {
+  if ("explicit" in s) return s.explicit ? `&semester=${encodeURIComponent(s.explicit.key)}` : "";
+  return s.key === semesterDefaults().submissions.key ? "" : `&semester=${encodeURIComponent(s.key)}`;
+}
+
+export interface SemesterOption {
+  key: string;
+  label: string;
+  isDefault: boolean;
+}
+
+/** The dropdown's options: one per semester, plus a "current defaults" entry while the two families default to different semesters. */
+export function semesterPickerOptions(choice: SemesterChoice): SemesterOption[] {
+  const d = choice.defaults;
+  const list = semesters().map((s) => ({ key: s.key, label: s.label, isDefault: !d.mixed && s.key === d.submissions.key }));
+  if (!d.mixed) return list;
+  const through = d.through ? parseNyDay(d.through) : undefined;
+  return [{ key: "", label: `Current: ${d.submissions.short} submissions · ${d.outcomes.short} accepted / won${through ? ` through ${fmtDay(through)}` : ""}`, isDefault: true }, ...list];
+}
+
+/** One line saying what the defaults are right now, for hints and notes. */
+export function semesterDefaultsText(d: SemesterDefaults = semesterDefaults()): string {
+  if (!d.mixed) return `${d.submissions.label} is the default for every Veteran figure.`;
+  const through = d.through ? parseNyDay(d.through) : undefined;
+  return `${d.submissions.label} is the default for IAU App Submitted figures; ${d.outcomes.label} is the default for IAU App Accepted and Enrolled / Won${through ? ` through ${fmtDay(through)}` : ""}${d.then ? `, then ${d.then.label}` : ""}.`;
 }
 
 /** Every contact tag the dashboard relies on, with what it is used for. */

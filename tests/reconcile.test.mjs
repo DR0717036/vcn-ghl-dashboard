@@ -317,6 +317,32 @@ describe("Marketing page (Meta ads) = dashboard counts (New Leads, Appointments 
   });
 });
 
+describe("per semester: admin table = rep page = ledger (decision #117)", () => {
+  for (const key of RANGES) {
+    test(key, () => {
+      const r = reports[key];
+      assert.ok(r, `no report for ${key}`);
+      assert.ok(Array.isArray(r.semesters) && r.semesters.length >= 2, `the report lists ${r.semesters?.length ?? 0} semesters`);
+      const keys = r.semesters.map((s) => s.key);
+      assert.ok(keys.includes("SS2-2027"), `Spring Session 2 is missing from the semester checks (${keys.join(", ")})`);
+      assert.ok(keys.includes("SS1-2027"), `Spring Session 1 is missing from the semester checks (${keys.join(", ")})`);
+      const lines = [`\n  ${r.label} · semesters (defaults: submissions ${r.semesterDefaults.submissions}, outcomes ${r.semesterDefaults.outcomes}${r.semesterDefaults.through ? ` through ${r.semesterDefaults.through}` : ""})`];
+      for (const s of r.semesters) {
+        lines.push(`  ${pad(s.label, 18)}default for ${s.defaultFor ?? "—"} · submitted admin ${s.adminSubmitted ?? "—"} / ledger ${s.ledgerSubmitted} · accepted ${s.adminAccepted ?? "—"} · excluded ${s.excludedContacts} · ${s.diffs.length === 0 ? "match" : "DIFF: " + s.diffs.join("; ")}`);
+        assert.deepEqual(s.diffs, [], `${s.label} · ${r.label}: ${s.diffs.join("; ")}`);
+      }
+      console.log(lines.join("\n"));
+      // The defaults follow the config rule: submissions on its configured semester; outcomes on the first semester through its last day, then the next.
+      const cfg = readJson("config/ghl-mapping.json").semesters?.defaults;
+      assert.ok(cfg, "config/ghl-mapping.json has no semesters.defaults block");
+      assert.equal(r.semesterDefaults.submissions, cfg.submissions);
+      const todayNy = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+      const expectedOutcomes = cfg.outcomes.through && todayNy > cfg.outcomes.through ? (cfg.outcomes.then ?? cfg.outcomes.key) : cfg.outcomes.key;
+      assert.equal(r.semesterDefaults.outcomes, expectedOutcomes, `outcomes default today (${todayNy})`);
+    });
+  }
+});
+
 describe("rendered admin page = rendered /me (HTML hooks)", () => {
   for (const key of PAGE_RANGES) {
     test(key, async () => {
@@ -324,9 +350,11 @@ describe("rendered admin page = rendered /me (HTML hooks)", () => {
       assert.ok(r, `no report for ${key}`);
       const adminPage = await get(`/?range=${key}`, admin);
       assert.equal(adminPage.status, 200, `admin page answered ${adminPage.status}`);
-      // The two Enrolled / Won cards on the page (Army, and the default semester) show the reconciled counts.
-      const defaultSemester = (readJson("config/ghl-mapping.json").semesters?.list ?? []).find((s) => s.default);
-      for (const w of r.won.filter((x) => x.key === "wonArmy" || x.key === defaultSemester?.wonKey)) {
+      // The two Enrolled / Won cards on the page (Army, and the outcomes-default semester the report names) show the reconciled counts.
+      const semList = readJson("config/ghl-mapping.json").semesters?.list ?? [];
+      const outcomesSemester = semList.find((s) => s.key === r.semesterDefaults?.outcomes);
+      assert.ok(outcomesSemester, `the report names no outcomes default semester (${JSON.stringify(r.semesterDefaults)})`);
+      for (const w of r.won.filter((x) => x.key === "wonArmy" || x.key === outcomesSemester.wonKey)) {
         const id = w.key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
         const count = attr(adminPage.text, new RegExp(`data-kpi="${id}"[\\s\\S]*?data-won-count="(\\d+)"`), `${w.title} card`);
         assert.equal(count, w.card.count, `${w.title} · ${r.label}: the admin page shows ${count}, the function ${w.card.count}`);

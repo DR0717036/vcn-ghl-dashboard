@@ -8,6 +8,7 @@ import type { DateRange } from "@/lib/dates";
 import { fmtDay } from "@/lib/dates";
 import { goalFor } from "@/lib/goals";
 import { mappingConfig, trackedMilestones, type MilestoneMapping } from "@/lib/mapping-config";
+import { excludedFromMilestone } from "@/lib/semesters";
 import { coverage } from "@/lib/metrics";
 
 export interface RepLine {
@@ -83,6 +84,9 @@ export function firstEvents(key: string, group: string, start: string, end: stri
   for (const r of rows) {
     if (seen.has(r.who)) continue;
     seen.add(r.who);
+    // Owner rule 2026-12-17 (docs/DECISIONS.md #117): a contact with markers in two semesters of one group
+    // (Spring Session 1 and 2) belongs to the semester of its most recent stage change and is left out of the other's counts.
+    if (excludedFromMilestone(r.who, key)) continue;
     out.push(r);
   }
   return out;

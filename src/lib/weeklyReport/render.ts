@@ -333,10 +333,10 @@ function bar(pct: number, color: string, height = 6): string {
 }
 
 /** A numbers-only sentence on the spread across reps for when the narrative is unavailable; every figure is copied from the data. */
-/** The bounties line for the leaderboard section: the weekly bounty's outcome and the semester bounty's leader. Empty when none is configured. */
+/** The bounties line for the leaderboard section: the weekly bounty's outcome and each semester race's leader (or winner, once final). Empty when none is configured. */
 export function bountiesLine(d: WeeklyReportData): string {
   const b = d.bounties;
-  if (!b || (!b.weekly && !b.semester)) return "";
+  if (!b || (!b.weekly && (b.semesters ?? []).length === 0)) return "";
   const parts: string[] = [];
   if (b.weekly) {
     const w = b.weekly;
@@ -345,11 +345,12 @@ export function bountiesLine(d: WeeklyReportData): string {
     else if (w.leader) parts.push(`${head}${w.open ? "not claimed yet" : "not claimed"}; ${w.leader.name} ${w.open ? "leads" : "came closest"} with ${n(w.leader.count)} of ${n(w.target)}.`);
     else parts.push(`${head}no submissions ${w.open ? "yet " : ""}this week.`);
   }
-  if (b.semester) {
-    const s = b.semester;
-    const head = `Semester bounty (${fmtValue("usd", s.amount)}, ${s.title}): `;
-    if (s.leader) parts.push(`${head}${s.leader.name} leads with ${n(s.leader.count)}${s.runnerUp ? `, ${n(s.leader.count - s.runnerUp.count)} ahead of ${s.runnerUp.name} (${n(s.runnerUp.count)})` : ""}.`);
-    else parts.push(`${head}no submissions yet.`);
+  for (const s of b.semesters ?? []) {
+    const unit = s.counts === "won" ? "enrollments" : "submissions";
+    const head = `${s.semesterLabel} race (${fmtValue("usd", s.amount)}, ${s.title}; ${s.countsLabel}, ${s.windowText}): `;
+    if (s.final) parts.push(`${head}${s.leader ? `final — ${s.leader.name} won with ${n(s.leader.count)}${s.runnerUp ? `, ${n(s.leader.count - s.runnerUp.count)} ahead of ${s.runnerUp.name} (${n(s.runnerUp.count)})` : ""}` : `final — no ${unit} were counted`}.`);
+    else if (s.leader) parts.push(`${head}${s.leader.name} leads with ${n(s.leader.count)}${s.runnerUp ? `, ${n(s.leader.count - s.runnerUp.count)} ahead of ${s.runnerUp.name} (${n(s.runnerUp.count)})` : ""}; ${s.endsText}.`);
+    else parts.push(`${head}no ${unit} yet; ${s.endsText}.`);
   }
   return parts.join(" ");
 }
@@ -653,8 +654,9 @@ function renderHtmlBody(d: WeeklyReportData, narrative: Narrative | null, charts
     })
     .join("");
   const repPaceHtml = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse"><tr><td colspan="3" style="${colHead}">SUBMISSIONS VS MONTHLY QUOTA</td><td align="right" style="${colHead}">EST. COMMISSION</td></tr>${repPaceRows}</table>`;
+  const roleText = (s: (typeof p.semesters)[number]) => (s.defaultFor === "both" ? "current semester" : s.defaultFor === "submissions" ? "current for submissions" : s.defaultFor === "outcomes" ? "current for accepted / won" : "");
   const semTile = (s: (typeof p.semesters)[number]) =>
-    box(`${label(s.label)}<div style="margin:6px 0;white-space:nowrap">${big(fmtValue("count", s.submittedMtd), 24)} <span style="font-weight:600;font-size:11px;color:${C.muted}">submitted</span> &nbsp; ${big(fmtValue("count", s.acceptedMtd), 24)} <span style="font-weight:600;font-size:11px;color:${C.muted}">accepted</span></div><span style="font-size:11px;color:${C.muted}">month to date · since ${esc(p.toDateSince ?? "tracking began")}: ${esc(fmtValue("count", s.submittedToDate))} submitted, ${esc(fmtValue("count", s.acceptedToDate))} accepted</span>`);
+    box(`${label(s.label + (roleText(s) ? ` · ${roleText(s)}` : ""))}<div style="margin:6px 0;white-space:nowrap">${big(fmtValue("count", s.submittedMtd), 24)} <span style="font-weight:600;font-size:11px;color:${C.muted}">submitted</span> &nbsp; ${big(fmtValue("count", s.acceptedMtd), 24)} <span style="font-weight:600;font-size:11px;color:${C.muted}">accepted</span> &nbsp; ${big(n(s.wonMtd), 24)} <span style="font-weight:600;font-size:11px;color:${C.muted}">won</span></div><span style="font-size:11px;color:${C.muted}">month to date · since ${esc(p.toDateSince ?? "tracking began")}: ${esc(fmtValue("count", s.submittedToDate))} submitted, ${esc(fmtValue("count", s.acceptedToDate))} accepted, ${esc(fmtValue("count", s.wonToDate))} won${s.window ? ` · ${esc(s.window)}` : ""}</span>`);
   const semTiles = p.semesters.map(semTile);
   const semRowsHtml: string[][] = [];
   for (let i = 0; i < semTiles.length; i += 2) semRowsHtml.push(semTiles.slice(i, i + 2));
@@ -667,6 +669,7 @@ function renderHtmlBody(d: WeeklyReportData, narrative: Narrative | null, charts
         repPaceHtml +
         `<div style="font-size:14px;font-weight:800;line-height:1.3;color:${C.ink};margin:14px 0 8px">Semester totals (Veteran G.I. Bill)</div>` +
         tileTable(semRowsHtml) +
+        note(p.semesterDefaults.text) +
         `<div style="font-size:13px;font-weight:700;line-height:1.4;color:${C.ink};margin-top:2px">Estimated commission to date: ${esc(fmtValue("usd", p.commissionMtd))} <span style="font-weight:500;color:${C.muted}">(estimates from dashboard counts; the official calculation is done outside the dashboard)</span></div>` +
         note("Projection = month-to-date submissions ÷ working days elapsed × working days in the month (Monday to Friday); need/day = the gap to quota over the working days left; the pace marker = quota × working days elapsed ÷ working days in the month; quota and commission count every semester."),
       `as of ${fmtDateTime(p.asOf)}`,
@@ -842,6 +845,16 @@ function perDayText(v: number): string {
   return v >= 20 ? n(Math.round(v)) : v.toFixed(1);
 }
 
+/** The Veteran semesters in one line each (month to date), named, with what each is the default for today (decision #117). */
+function semesterLines(d: WeeklyReportData): string[] {
+  return d.pace.semesters
+    .filter((s) => s.defaultFor !== null || (s.submittedMtd ?? 0) > 0 || (s.acceptedMtd ?? 0) > 0 || s.wonMtd > 0)
+    .map((s) => {
+      const role = s.defaultFor === "both" ? "current semester" : s.defaultFor === "submissions" ? "current for submissions" : s.defaultFor === "outcomes" ? `current for accepted / won${d.pace.semesterDefaults.through ? ` through ${d.pace.semesterDefaults.through}` : ""}` : "selectable";
+      return `${s.label} (${role}): ${fmtValue("count", s.submittedMtd)} submitted, ${fmtValue("count", s.acceptedMtd)} accepted, ${n(s.wonMtd)} won month to date`;
+    });
+}
+
 function renderMidweekBody(d: WeeklyReportData, narrative: MidweekNarrative | null): string {
   const dash = d.dashboardUrl;
   const parts: string[] = [];
@@ -853,7 +866,7 @@ function renderMidweekBody(d: WeeklyReportData, narrative: MidweekNarrative | nu
     section(
       "1 · The week so far",
       d.rangeShort,
-      briefBox(narrative?.brief ?? midweekBriefFallback(d)) + headlineTiles(d, "same point last week") + note(`Goal bars show pace against the full weekly goal, not a pro-rated one; change is against the same Monday-to-now window last week (${esc(d.prevRangeText)}); submissions count CA 101 plus IAU App for every semester.`),
+      briefBox(narrative?.brief ?? midweekBriefFallback(d)) + headlineTiles(d, "same point last week") + note(`Goal bars show pace against the full weekly goal, not a pro-rated one; change is against the same Monday-to-now window last week (${esc(d.prevRangeText)}); submissions count CA 101 plus IAU App for every semester.`) + note(`Veteran G.I. Bill by semester · ${semesterLines(d).map(esc).join(" · ")}`),
       `vs the same point last week · ${n(f.elapsedWorkingDays)} of ${n(f.totalWorkingDays)} working days done`,
     ),
   );
@@ -942,7 +955,8 @@ export function renderText(d: WeeklyReportData, narrative: Narrative | null): st
   if (narrative) out.push(narrative.projections);
   out.push(textTable(["Rep", "MTD/quota", "Pace", "Proj.", "Need/day", "Est. commission"], d.pace.reps.map((r) => [r.name, r.quota > 0 ? `${n(r.mtd)}/${n(r.quota)}` : `${n(r.mtd)}/no quota`, r.quotaPct === null ? "-" : `${Math.round(r.quotaPct * 100)}%`, r.projected === null ? "-" : n(r.projected), r.neededPerDay === null ? "-" : r.neededPerDay.toFixed(1), r.commissionMtd === null ? "-" : fmtValue("usd", r.commissionMtd)]), [18, 10, 6, 6, 9, 16]));
   out.push("Semester totals (Veteran G.I. Bill):");
-  out.push(textTable(["Semester", "Sub MTD", "Acc MTD", `Sub since ${d.pace.toDateSince ?? "start"}`, `Acc since ${d.pace.toDateSince ?? "start"}`], d.pace.semesters.map((s) => [s.label, fmtValue("count", s.submittedMtd), fmtValue("count", s.acceptedMtd), fmtValue("count", s.submittedToDate), fmtValue("count", s.acceptedToDate)]), [22, 8, 8, 20, 20]));
+  out.push(textTable(["Semester", "Sub MTD", "Acc MTD", "Won MTD", `Sub since ${d.pace.toDateSince ?? "start"}`, `Acc since ${d.pace.toDateSince ?? "start"}`, `Won since ${d.pace.toDateSince ?? "start"}`], d.pace.semesters.map((s) => [`${s.label}${s.defaultFor === "both" ? " (current)" : s.defaultFor === "submissions" ? " (current: submissions)" : s.defaultFor === "outcomes" ? " (current: accepted/won)" : ""}`, fmtValue("count", s.submittedMtd), fmtValue("count", s.acceptedMtd), n(s.wonMtd), fmtValue("count", s.submittedToDate), fmtValue("count", s.acceptedToDate), fmtValue("count", s.wonToDate)]), [44, 8, 8, 8, 16, 16, 16]));
+  out.push(d.pace.semesterDefaults.text);
   out.push(`Estimated commission to date: ${fmtValue("usd", d.pace.commissionMtd)} (estimated from dashboard counts).`);
 
   H("4. Funnel conversion");
@@ -1030,6 +1044,8 @@ export function renderMidweekText(d: WeeklyReportData, narrative: MidweekNarrati
     rows.push([h.label, fmtValue(h.kind, h.value), h.prevUnavailable && h.prev === null ? "n/a" : fmtValue(h.kind, h.prev), chg(h.kind, h.value, h.prev, h.lowerIsBetter), g.text]);
   }
   out.push(textTable(["Metric", "So far", "Same pt LW", "Change", "Weekly goal"], rows, [34, 10, 10, 16, 16]));
+  out.push("Veteran G.I. Bill by semester:");
+  for (const line of semesterLines(d)) out.push(`  ${line}`);
 
   H("2. To finish the week");
   out.push(`${f.remainingWorkingDays} working day${f.remainingWorkingDays === 1 ? "" : "s"} left${f.remainingWorkingDays > 0 ? ` (${f.remainingLabel})` : ""}; ${f.elapsedWorkingDays} of ${f.totalWorkingDays} done.`);

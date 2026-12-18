@@ -1,5 +1,5 @@
 {
- "_comment": "Generated from the live GHL pipelines endpoint (read-only) on 2026-10-11 (pipeline dump refreshed 2026-10-20 for the Spring Session 1 stages) and reviewed against docs/VCN_Build_Brief.md and docs/DECISIONS.md. Edit this file, not the dashboard code, when a pipeline, stage, fiscal year, or semester changes.",
+ "_comment": "Generated from the live GHL pipelines endpoint (read-only) on 2026-10-11 (pipeline dump refreshed 2026-10-20 for the Spring Session 1 stages and 2026-12-17 for the Spring Session 2 stages) and reviewed against docs/VCN_Build_Brief.md and docs/DECISIONS.md. Edit this file, not the dashboard code, when a pipeline, stage, fiscal year, or semester changes.",
  "timezone": "America/New_York",
  "programs": {
   "army": {
@@ -123,6 +123,36 @@
    "stageName": "Enrolled Won (Spring Session 1)",
    "reportingGroup": "SS1-2027",
    "reportingGroupBasis": "stage_name"
+  },
+  {
+   "key": "vet_iau_app_submitted_ss2_2027",
+   "program": "veteran",
+   "label": "IAU App Submitted (Spring Session 2)",
+   "pipelineId": "d4EiaI9N258GlOTJNIhg",
+   "stageId": "3396e616-7ab1-4ddb-9d3d-96f1f898a314",
+   "stageName": "IAU App Submitted (Spring Session 2)",
+   "reportingGroup": "SS2-2027",
+   "reportingGroupBasis": "stage_name"
+  },
+  {
+   "key": "vet_iau_app_accepted_ss2_2027",
+   "program": "veteran",
+   "label": "IAU App Accepted (Spring Session 2)",
+   "pipelineId": "d4EiaI9N258GlOTJNIhg",
+   "stageId": "7d0a784c-aef2-4be4-99eb-c5bd6afa5c17",
+   "stageName": "IAU App Accepted (Spring Session 2)",
+   "reportingGroup": "SS2-2027",
+   "reportingGroupBasis": "stage_name"
+  },
+  {
+   "key": "vet_enrolled_won_ss2_2027",
+   "program": "veteran",
+   "label": "Enrolled Won (Spring Session 2)",
+   "pipelineId": "d4EiaI9N258GlOTJNIhg",
+   "stageId": "0922f9dc-37a5-4e31-b438-9dfb87456ab1",
+   "stageName": "Enrolled Won (Spring Session 2)",
+   "reportingGroup": "SS2-2027",
+   "reportingGroupBasis": "stage_name"
   }
  ],
  "funnelOnlyStages": [
@@ -199,7 +229,18 @@
    "program": "veteran",
    "label": "Spring Session 1 (2027)",
    "status": "active",
-   "basis": "Stage name (Spring Session 1). Added 2026-10-20 (docs/DECISIONS.md #74)."
+   "basis": "Stage name (Spring Session 1). Added 2026-10-20 (docs/DECISIONS.md #74). Tag spring 1 is informational: the stage names the semester.",
+   "relatedTag": "spring 1"
+  },
+  "SS2-2027": {
+   "program": "veteran",
+   "label": "Spring Session 2 (2027)",
+   "status": "active",
+   "relatedTag": "spring 2",
+   "relatedTags": [
+    "spring session 2"
+   ],
+   "basis": "Stage name (Spring Session 2). Added 2026-12-17 (docs/DECISIONS.md #117). Tags spring 2 / spring session 2 are informational: the stage names the semester; a contact with both Spring Session markers belongs to the semester of its most recent stage change."
   },
   "FS1": {
    "program": "veteran",
@@ -361,44 +402,54 @@
      "position": 16
     },
     {
+     "id": "a8a1fd32-442f-4fb7-9892-e20c9b6381a9",
+     "name": "AIT",
+     "position": 17
+    },
+    {
      "id": "ca150845-42fc-45bb-aea0-8203f10e227a",
      "name": "Next FY",
-     "position": 17
+     "position": 18
+    },
+    {
+     "id": "18854d00-9a42-4af9-bc80-76ecfaf37f31",
+     "name": "Summer FY27",
+     "position": 19
     },
     {
      "id": "dd76259c-0f29-4d4f-9ba6-ac933c8b7586",
      "name": "Flagged",
-     "position": 18
+     "position": 20
     },
     {
      "id": "64b629cf-1763-42f3-81b7-ffef0680e5f9",
      "name": "Veterans",
-     "position": 19
+     "position": 21
     },
     {
      "id": "bddf10ea-15ef-42f6-abdb-60d0e12d14f9",
      "name": "Non Army (AF, Navy, Marines, CG)",
-     "position": 20
+     "position": 22
     },
     {
      "id": "9b1ef63f-6b42-4952-a7b6-5e87412aad0f",
      "name": "DND",
-     "position": 21
+     "position": 23
     },
     {
      "id": "f47d36e9-1b6b-48ea-88c8-91001b6c7220",
      "name": "Not interested",
-     "position": 22
+     "position": 24
     },
     {
      "id": "d85c0c3b-8d9a-43c3-9b5b-09900f185c88",
      "name": "Unqualified",
-     "position": 23
+     "position": 25
     },
     {
      "id": "301a96e6-54e6-4ffb-b3b2-19c33d0a4c45",
      "name": "Wrong Number",
-     "position": 24
+     "position": 26
     }
    ]
   },
@@ -593,185 +644,220 @@
      "position": 19
     },
     {
+     "id": "3396e616-7ab1-4ddb-9d3d-96f1f898a314",
+     "name": "IAU App Submitted (Spring Session 2)",
+     "position": 20
+    },
+    {
      "id": "598b9501-d10b-4212-a25d-d06c24b01b32",
      "name": "IAU App Submitted (Spring Session 1)",
-     "position": 20
+     "position": 21
     },
     {
      "id": "57d5229a-dd42-4e0d-a6ef-2de25ede9435",
      "name": "IAU Appointment Missed",
-     "position": 21
+     "position": 22
+    },
+    {
+     "id": "7d0a784c-aef2-4be4-99eb-c5bd6afa5c17",
+     "name": "IAU App Accepted (Spring Session 2)",
+     "position": 23
     },
     {
      "id": "29a4f06d-552b-4204-b733-8d40ab6a7d68",
      "name": "IAU App Accepted (Spring Session 1)",
-     "position": 22
+     "position": 24
     },
     {
      "id": "aef4e006-98b6-42e2-a4a1-f2eb1815b69a",
      "name": "IAU App Signed (Spring Session1)",
-     "position": 23
+     "position": 25
+    },
+    {
+     "id": "0922f9dc-37a5-4e31-b438-9dfb87456ab1",
+     "name": "Enrolled Won (Spring Session 2)",
+     "position": 26
     },
     {
      "id": "c994925d-81c0-4142-939d-d198afc758cc",
      "name": "Enrolled Won (Spring Session 1)",
-     "position": 24
+     "position": 27
+    },
+    {
+     "id": "e28ee588-7af4-4101-b007-7a694d854c5f",
+     "name": "Claimed NGT Won (Spring Session 1)",
+     "position": 28
     },
     {
      "id": "3fc39e0b-d40e-450e-99a4-f2f5fb8834e5",
      "name": "Applied for GI Bill",
-     "position": 25
+     "position": 29
     },
     {
      "id": "0f1595b8-8c75-4b0d-a542-e373e6fa46ce",
      "name": "Pending Eligibility",
-     "position": 26
+     "position": 30
     },
     {
      "id": "e4641f6d-3dd6-432f-9fb6-19fcfa580ac3",
      "name": "Out of Pocket Pending",
-     "position": 27
+     "position": 31
     },
     {
      "id": "e1c90f6c-9827-402e-b636-a41afb7cb213",
      "name": "Declined Application (FS2)",
-     "position": 28
+     "position": 32
     },
     {
      "id": "9a73759b-0454-4ad5-a7af-dc55e3cf7c5a",
      "name": "Declined Application",
-     "position": 29
+     "position": 33
     },
     {
      "id": "1f0c1148-a6bd-4e0d-a0e2-bad28489fd0f",
      "name": "Summer 2026",
-     "position": 30
+     "position": 34
     },
     {
      "id": "6793cde0-cb90-499a-aba9-d576b664e145",
      "name": "Fall Session 2 Follow Up",
-     "position": 31
+     "position": 35
     },
     {
      "id": "9d01db98-1e93-4c43-8963-4a0cf4c289b2",
      "name": "Fall Semester 2026",
-     "position": 32
+     "position": 36
     },
     {
      "id": "2edca0e5-b5eb-4a41-bdad-a82ea0ac1ceb",
      "name": "Follow Up",
-     "position": 33
+     "position": 37
     },
     {
      "id": "81a3f7c6-63ef-4370-89db-d2d2a34c404d",
      "name": "Withdraw (Fall Semester)",
-     "position": 34
+     "position": 38
     },
     {
      "id": "bc8a820f-bf36-45fb-a0f7-ea1e41dcd2e9",
      "name": "Active Duty Military",
-     "position": 35
+     "position": 39
     },
     {
      "id": "f156d5e6-613b-4dfb-a5c2-299325f5b0cf",
      "name": "Montgomery GI Bill",
-     "position": 36
+     "position": 40
     },
     {
      "id": "e7cdecee-9238-46f5-9a0e-5f4f780e1f03",
      "name": "Expired Benefits",
-     "position": 37
+     "position": 41
     },
     {
      "id": "3b69965d-e2b7-4259-86d6-fa3e167cf762",
      "name": "DND",
-     "position": 38
+     "position": 42
     },
     {
      "id": "699e0706-d9fb-4177-8030-13baeb5170fb",
      "name": "Not Interested",
-     "position": 39
+     "position": 43
     },
     {
      "id": "45a97088-31bf-41e5-a08f-51cab97617ca",
      "name": "Unqualified",
-     "position": 40
+     "position": 44
     },
     {
      "id": "5d64b4ec-15fb-401f-854b-b10eeb042e69",
      "name": "Wrong Number",
-     "position": 41
+     "position": 45
     },
     {
      "id": "dc971bb1-49c7-4ec6-aded-a0773068b7f3",
      "name": "Vet Tech",
-     "position": 42
+     "position": 46
     },
     {
      "id": "1b8e7741-68c4-43c8-9646-9b499cdd0eeb",
      "name": "IAU App Submitted (FS2)",
-     "position": 43
+     "position": 47
     },
     {
      "id": "e73b05e2-0044-47b7-85c8-1050ce479ce2",
      "name": "IAU App Accepted (FS2)",
-     "position": 44
+     "position": 48
     },
     {
      "id": "0fe9e3a1-f809-43d6-93c5-7768e63597fc",
      "name": "IAU App Signed (FS2)",
-     "position": 45
+     "position": 49
     },
     {
      "id": "3292edc7-1888-473d-a4b4-69d36f36a4ad",
      "name": "Enrolled Won (FS2)",
-     "position": 46
+     "position": 50
+    },
+    {
+     "id": "5532e2d0-f0ef-499b-b5e1-bc9bccc61406",
+     "name": "Claimed NGT Won FS2",
+     "position": 51
+    },
+    {
+     "id": "25beb3f7-2b5f-4fe8-a5d6-06d57c6e3e49",
+     "name": "Claimed NGT Won FS1",
+     "position": 52
     },
     {
      "id": "71732fff-7565-40bf-82bf-7b569ee1f917",
      "name": "Enrolled/ Won (FS1)",
-     "position": 47
+     "position": 53
     },
     {
      "id": "897f76bb-af90-4c8d-b46d-410f2cf74279",
      "name": "IAU APP Accepted (FS1)",
-     "position": 48
+     "position": 54
     },
     {
      "id": "047fb9cb-b597-4138-a664-b7e180812650",
      "name": "IAU App Signed (FS1)",
-     "position": 49
+     "position": 55
     },
     {
      "id": "d90b76f8-86d9-484f-b2a2-0de5fd8f8e96",
      "name": "IAU App Accepted (SS1 & SS2)",
-     "position": 50
+     "position": 56
     },
     {
      "id": "305d200d-b903-4b0f-82d5-9bc7168522b4",
      "name": "IAU App Submitted (FS 1)",
-     "position": 51
+     "position": 57
     },
     {
      "id": "ee48e56b-9b16-4b93-a530-cd8e4f350a61",
      "name": "IAU Application Submitted (SS1 & SS2)",
-     "position": 52
+     "position": 58
     },
     {
      "id": "ce32844d-c6db-4565-935c-74bf75ecf877",
      "name": "Enrolled/ Won (Summer Session 2)",
-     "position": 53
+     "position": 59
     },
     {
      "id": "1d2744d4-c4ca-4f49-bc31-5a5cb28c887f",
      "name": "Enrolled/ Won (Summer Session 1)",
-     "position": 54
+     "position": 60
+    },
+    {
+     "id": "49cea94c-08f2-4874-92b8-4b3ae99bcb15",
+     "name": "NGT Already Connected",
+     "position": 61
     }
    ]
   }
  ],
  "semesters": {
-  "_comment": "Veteran G.I. Bill semesters the scorecard can switch between (Submissions section dropdown). Keys are reporting groups; milestone keys point at entries in milestones. The first entry with default: true is shown unless the URL names another (?semester=KEY). Default switched from FS2 to SS1-2027 on 2026-11-17 (owner request; docs/DECISIONS.md #90).",
+  "_comment": "Veteran G.I. Bill semesters the scorecard can switch between (Submissions section dropdown; ?semester=KEY in the URL). Keys are reporting groups; milestone keys point at entries in milestones; signedStageId is the funnel-only Signed stage (null when GHL has none); tags are the contact tags that also mark the semester (informational: the stage names the semester). conflictGroup: semesters in one group are exclusive, so a contact with markers in two of them belongs to the one of its most recent stage change and is excluded from the other's counts (owner rule 2026-12-17, docs/DECISIONS.md #117); submissionsFrom / submissionsClosed are the semester's application window, for labels only. defaults (owner rule 2026-12-17): submissions = the semester the IAU App Submitted figures show when the URL names none; outcomes = the semester the IAU App Accepted and Enrolled / Won figures show: `key` through the New York day `through`, `then` from the next day on. Change the dates here, not in code.",
   "list": [
    {
     "key": "FS2",
@@ -780,8 +866,7 @@
     "submittedKey": "vet_iau_app_submitted",
     "acceptedKey": "vet_iau_app_accepted",
     "wonKey": "vet_enrolled_won",
-    "signedStageId": "0fe9e3a1-f809-43d6-93c5-7768e63597fc",
-    "default": false
+    "signedStageId": "0fe9e3a1-f809-43d6-93c5-7768e63597fc"
    },
    {
     "key": "SS1-2027",
@@ -791,8 +876,35 @@
     "acceptedKey": "vet_iau_app_accepted_ss1_2027",
     "wonKey": "vet_enrolled_won_ss1_2027",
     "signedStageId": "aef4e006-98b6-42e2-a4a1-f2eb1815b69a",
-    "default": true
+    "tags": [
+     "spring 1"
+    ],
+    "conflictGroup": "spring-2027",
+    "submissionsClosed": "2026-12-15"
+   },
+   {
+    "key": "SS2-2027",
+    "label": "Spring Session 2",
+    "short": "SS2 '27",
+    "submittedKey": "vet_iau_app_submitted_ss2_2027",
+    "acceptedKey": "vet_iau_app_accepted_ss2_2027",
+    "wonKey": "vet_enrolled_won_ss2_2027",
+    "signedStageId": null,
+    "tags": [
+     "spring 2",
+     "spring session 2"
+    ],
+    "conflictGroup": "spring-2027",
+    "submissionsFrom": "2026-12-14"
    }
-  ]
+  ],
+  "defaults": {
+   "submissions": "SS2-2027",
+   "outcomes": {
+    "key": "SS1-2027",
+    "through": "2026-12-31",
+    "then": "SS2-2027"
+   }
+  }
  }
 }

@@ -2463,3 +2463,83 @@ the build brief. Newest at the bottom. Each entry has the date it was decided.
     roll-ups), tests/marketing-rules.test.mjs (caps $1,250 / $910, capped
     vs under, targets never capped, trailing confidence through sumRows,
     majorityType), tests/cmo.test.mjs (targets.inForce fixture).
+
+117. **IAU Spring Session 2 everywhere Spring Session 1 exists (2026-12-17,
+    owner request).** GHL read-only throughout; reps never see Opportunity
+    Value; quotas and submission counts stay one per contact regardless of
+    semester.
+    Found in GHL (read-only mapping sync, 2026-12-18T00:36Z), Veteran
+    pipeline: "IAU App Submitted (Spring Session 2)" 3396e616…, "IAU App
+    Accepted (Spring Session 2)" 7d0a784c…, "Enrolled Won (Spring Session
+    2)" 0922f9dc…; tag "spring 2" exists (0 contacts carry it yet), tag
+    "spring session 2" exists (1 contact). Not found: an "IAU App Signed
+    (Spring Session 2)" stage (SS1's funnel-only signed stage has no SS2
+    counterpart; signedStageId is null for SS2 and the funnel copes). Also
+    seen, untracked: "Claimed NGT Won (Spring Session 1)" (0 opps),
+    "Claimed NGT Won FS2" (26), "Claimed NGT Won FS1" (33), "NGT Already
+    Connected".
+    Config: config/ghl-mapping.json gains the three SS2 milestones
+    (vet_iau_app_submitted_ss2_2027, vet_iau_app_accepted_ss2_2027,
+    vet_enrolled_won_ss2_2027, reporting group SS2-2027), the SS2-2027
+    reporting group, and the semester list entry (tags "spring 2" /
+    "spring session 2", submissionsFrom 2026-12-14). SS1 gains tags
+    ["spring 1"], submissionsClosed 2026-12-15. Both carry conflictGroup
+    "spring-2027" (FS2 is not in it). The per-family defaults live in
+    semesters.defaults: submissions "SS2-2027"; outcomes { key "SS1-2027",
+    through "2026-12-31", then "SS2-2027" } — the switch date is config,
+    not code. config/goals.json noGoal, config/appointments.json
+    outcomeMilestones and config/won.json (currentPrograms, closeRateGroups)
+    gain the SS2 keys. The pipelines dump was refreshed from the live
+    snapshot.
+    Semester of a contact (src/lib/semesterRules.ts, pure): a submission,
+    accepted or won belongs to the semester its stage or tag names, never a
+    date window. With markers in two semesters of one conflict group, the
+    most recent stage change decides; a tag never overrides a stage; two
+    tags with no stage leave it undecided. Counting (src/lib/semesters.ts →
+    firstEvents in src/lib/milestones.ts) skips a contact from the semester
+    it no longer belongs to, so every card, ledger, bounty, commission and
+    drilldown agrees. Settings › Mapping gains "Veteran G.I. Bill semesters"
+    (stages with the live-name check, tags with the live-tag check,
+    application window, what each is the default for today) and "Contacts
+    with markers of two semesters" (markers newest first, decision, which
+    counts leave the contact out). One such contact today: submitted SS1 on
+    Dec 16 18:58Z, moved to the SS2 submitted stage at 22:23Z → SS2.
+    Defaults (src/lib/mapping-config.ts semesterChoice / semesterDefaults):
+    IAU App Submitted figures (rep "My submissions" Veteran row, admin
+    submissions, team pace, leaderboard, quota progress, emails, CMO)
+    default to SS2 now; IAU App Accepted and Enrolled / Won (won cards, the
+    admin Enrolled / Won · semester card, IAU tile, commission previews)
+    default to SS1 through Dec 31, 2026, then SS2 from Jan 1, 2027. One
+    ?semester=KEY picks one semester for every figure; with none, each
+    family shows its default and the dropdown shows a "Current: SS2 '27
+    submissions · SS1 '27 accepted / won through Dec 31, 2026" option
+    while the two differ. Every dropdown lists SS2, FS2 and SS1; choosing
+    SS1 shows SS1 totals intact.
+    Bounty (config/bounties.json semesters[], src/lib/bounties.ts): the SS1
+    race keeps counting IAU App Submissions (history as it was) and closes
+    with its final count at Dec 31, 2026 11:59 PM ET, then stays visible as
+    "SS1 '27 — final" with the winner; the SS2 race starts Dec 14, 2026 and
+    counts SS2 Enrolled / Won (the owner's words: "most IAU enrollments …
+    counting SS2 enrollments"), credited to the opportunity's assigned user
+    at the won. Rep Bounties card, admin Bounties card and the reports list
+    both races.
+    Emails: the Sunday semester tiles gain Won (month to date and to date)
+    and say what each semester is the default for; the midweek check-in
+    gains a "Veteran G.I. Bill by semester" line per semester. Invoice
+    lines: Veteran wons read "Won · SS1 '27" / "Won · SS2 '27" from the
+    stage they were recorded in (submission lines already named the
+    semester). CMO context gains a semesters block (current defaults and
+    per-semester submitted / accepted / won in range) and its definition.
+    Sync: the existing newly-tracked-stage backfill wrote the 3 baseline
+    events for the opportunities already sitting in the SS2 submitted stage
+    (run 3404).
+    Reconcile (src/lib/reconcile.ts semesters[], tests/reconcile.test.mjs):
+    per semester, the admin IAU column = rep page card = ledger per rep and
+    in total, admin Accepted card = rep page Accepted; the report names the
+    defaults in force and the test checks them against the config rule.
+    Tests: tests/semesters.test.mjs (defaults switchover at Dec 31 → Jan 1
+    for accepted / won only, semester of a contact incl. both markers,
+    exclusions, bounty race windows).
+    Counts today: SS2 submitted 3, accepted 0, won 0; SS1 submitted drops
+    111 → 110 contacts since tracking began because the both-markers
+    contact now counts for SS2.

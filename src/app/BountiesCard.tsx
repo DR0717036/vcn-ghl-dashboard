@@ -1,9 +1,10 @@
 // Bounties, compact (admin Rep Performance section, owner request
-// 2026-11-18): the weekly bounty's status and standings, the semester
-// bounty's standings, and recent weekly winners, from config/bounties.json
-// and the same milestone events as the scorecard. Server component.
+// 2026-11-18): the weekly bounty's status and standings, every semester
+// race's standings (open races first, final ones with their winner;
+// 2026-12-17), and recent weekly winners, from config/bounties.json and the
+// same milestone events as the scorecard. Server component.
 
-import type { BountyBoard, Standing } from "@/lib/bounties";
+import type { BountyBoard, SemesterBounty, Standing } from "@/lib/bounties";
 import Notes from "./Notes";
 
 const n = (v: number) => v.toLocaleString("en-US");
@@ -42,11 +43,36 @@ function Standings({ rows, max, highlight }: { rows: Standing[]; max: number; hi
   );
 }
 
+function SemesterRace({ s }: { s: SemesterBounty }) {
+  const semMax = Math.max(1, ...s.standings.map((x) => x.count));
+  const unit = s.counts === "won" ? "enrollments" : "submissions";
+  const status = s.final ? (
+    <span className="pill pill-gold">
+      {s.semester.short} — final{s.winner ? <> · <span className="pill-name">{s.winner.name}</span></> : " · no winner"}
+    </span>
+  ) : s.notStarted ? (
+    <span className="pill pill-info">not started</span>
+  ) : (
+    <span className="pill pill-info">open</span>
+  );
+  return (
+    <div className="bounty-col" data-bounty-semester={s.semester.key} data-bounty-final={s.final ? "1" : "0"} data-bounty-counts={s.counts}>
+      <div className="bounty-title">
+        <b className="me-bounty-amt">{usd(s.amount)}</b> {s.semester.label} race · {s.title}
+        {status}
+      </div>
+      <div className="note">
+        {s.countsLabel} ({s.semester.short}) · {s.windowText} · {s.endsText} · {s.leader ? `${s.leader.name} ${s.final ? "won" : "leads"} with ${n(s.leader.count)}${s.standings[1] && s.standings[1].count > 0 ? `, ${n(s.leader.count - s.standings[1].count)} ahead of ${s.standings[1].name}` : ""}` : `no ${unit} yet`}
+      </div>
+      <Standings rows={s.standings.slice(0, 7)} max={semMax} highlight={s.leader?.userId ?? null} />
+    </div>
+  );
+}
+
 export default function BountiesCard({ b }: { b: BountyBoard }) {
   const w = b.weekly;
-  const s = b.semester;
-  if (!w && !s) return null;
-  const semMax = s ? Math.max(1, ...s.standings.map((x) => x.count)) : 1;
+  const races = b.semesters;
+  if (!w && races.length === 0) return null;
   return (
     <div className="stat kpi reveal" data-kpi="bounties">
       <div className="kpi-head">
@@ -77,17 +103,9 @@ export default function BountiesCard({ b }: { b: BountyBoard }) {
             <div className="note bounty-history">{w.recentWinners.length > 0 ? `Recent winners: ${w.recentWinners.map((x) => `${x.name} (${x.weekLabel})`).join(" · ")}` : "No earlier winners on record yet."}</div>
           </div>
         ) : null}
-        {s ? (
-          <div className="bounty-col">
-            <div className="bounty-title">
-              <b className="me-bounty-amt">{usd(s.amount)}</b> semester · {s.title}
-            </div>
-            <div className="note">
-              {s.semester.label} · {s.windowText} · {s.leader ? `${s.leader.name} leads with ${n(s.leader.count)}${s.standings[1] && s.standings[1].count > 0 ? `, ${n(s.leader.count - s.standings[1].count)} ahead of ${s.standings[1].name}` : ""}` : "no submissions yet"}
-            </div>
-            <Standings rows={s.standings.slice(0, 7)} max={semMax} highlight={s.leader?.userId ?? null} />
-          </div>
-        ) : null}
+        {races.map((s) => (
+          <SemesterRace key={s.semester.key} s={s} />
+        ))}
       </div>
       <details className="kpi-details">
         <summary>How this is counted</summary>

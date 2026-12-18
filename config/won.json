@@ -1,5 +1,5 @@
 {
-  "_comment": "Won Opportunities row (owner request 2026-10-17). Won always means opportunity status = won, once per opportunity id; dollar figures are Opportunity Value, never cash. currentPrograms: the live won stages (Army FY27, Veteran FS2, Veteran Spring Session 1 2027); short is the chart label. pastSemesters: one row each with its won stage and the application-stage ids (submitted / accepted / signed) used to estimate how many contacts reached the application step; SS1 and SS2 share one application path. closeRateGroups: cohorts for the Application → Close Rate card; FS2 and SS1-2027 are tracked from milestone events (since the first sync) plus current stage, FS1 and SS are assumed from the current stage because no history exists for them. Stage ids come from config/ghl-mapping.json.",
+  "_comment": "Won Opportunities row (owner request 2026-10-17). Won always means opportunity status = won, once per opportunity id; dollar figures are Opportunity Value, never cash. currentPrograms: the live won stages (Army FY27, Veteran FS2, Veteran Spring Session 1 2027, Veteran Spring Session 2 2027); short is the chart label. pastSemesters: one row each with its won stage and the application-stage ids (submitted / accepted / signed) used to estimate how many contacts reached the application step; SS1 and SS2 share one application path. closeRateGroups: cohorts for the Application → Close Rate card; FS2, SS1-2027 and SS2-2027 are tracked from milestone events (since the first sync) plus current stage, FS1 and SS are assumed from the current stage because no history exists for them. Stage ids come from config/ghl-mapping.json.",
   "currentPrograms": [
     {
       "key": "army_fy27",
@@ -24,6 +24,14 @@
       "program": "veteran",
       "pipelineId": "d4EiaI9N258GlOTJNIhg",
       "stageId": "c994925d-81c0-4142-939d-d198afc758cc"
+    },
+    {
+      "key": "vet_ss2_2027",
+      "label": "Enrolled Won (Spring Session 2)",
+      "short": "SS2 '27",
+      "program": "veteran",
+      "pipelineId": "d4EiaI9N258GlOTJNIhg",
+      "stageId": "0922f9dc-37a5-4e31-b438-9dfb87456ab1"
     }
   ],
   "pastSemesters": [
@@ -106,6 +114,20 @@
       "applicationStageName": "IAU App Submitted (Spring Session 1)",
       "wonStageIds": [
         "c994925d-81c0-4142-939d-d198afc758cc"
+      ]
+    },
+    {
+      "key": "SS2-2027",
+      "label": "Spring Session 2 (2027)",
+      "basis": "tracked",
+      "milestoneKey": "vet_iau_app_submitted_ss2_2027",
+      "applicationStageIds": [
+        "3396e616-7ab1-4ddb-9d3d-96f1f898a314",
+        "7d0a784c-aef2-4be4-99eb-c5bd6afa5c17"
+      ],
+      "applicationStageName": "IAU App Submitted (Spring Session 2)",
+      "wonStageIds": [
+        "0922f9dc-37a5-4e31-b438-9dfb87456ab1"
       ]
     }
   ],

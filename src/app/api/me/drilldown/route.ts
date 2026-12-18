@@ -58,7 +58,7 @@ export async function GET(req: Request): Promise<NextResponse> {
       kind === "milestone"
         ? await myMilestoneDrilldown(rep, sp.get("key") ?? "", range, bucket)
         : kind === "won"
-          ? myWonDrilldown(rep, program, program === "veteran" ? semesterFor(sp.get("semester")) : null, range, bucket)
+          ? myWonDrilldown(rep, program, program === "veteran" ? semesterFor(sp.get("semester"), "outcomes", now) : null, range, bucket)
           : kind === "subs"
             ? await mySubmissionsDrilldown(rep, program, now)
             : kind === "calls"

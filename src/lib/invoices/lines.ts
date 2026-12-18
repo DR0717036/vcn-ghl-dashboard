@@ -9,7 +9,7 @@
 import { commissionBetween, planFor, wonEventsBetween, type Plan } from "@/lib/commission";
 import { getDb } from "@/lib/db";
 import { fmtDay } from "@/lib/dates";
-import { mappingConfig } from "@/lib/mapping-config";
+import { mappingConfig, semesterOfMilestoneKey, trackedMilestones } from "@/lib/mapping-config";
 import type { Rep } from "@/lib/reps";
 import { ledgerEventLabel, ledgerFor, ledgerProgramLabel } from "@/lib/submissions";
 
@@ -102,6 +102,11 @@ export function computeInvoiceLines(rep: Rep, start: Date, end: Date): InvoiceLi
     const monthEnd = end; // callers pass the month end (or now), and ranking only needs earlier wons
     const wons = wonEventsBetween(start, monthEnd).filter((w) => w.userId === rep.userId);
     const names = contactNames(wons.map((w) => w.contactId).filter((x): x is string => Boolean(x)));
+    // A Veteran won names its semester ("Won · SS2 '27") from the Enrolled Won stage it was recorded in (decision #117); Army wons have none.
+    const semesterShortOfStage = (stageId: string): string | null => {
+      const m = trackedMilestones().find((x) => x.stageId === stageId);
+      return m ? (semesterOfMilestoneKey(m.key)?.short ?? null) : null;
+    };
     wons.forEach((w, i) => {
       const rank = i + 1;
       const first = plan.type === "per_won_tiered" && rank <= plan.firstCount;
@@ -114,7 +119,7 @@ export function computeInvoiceLines(rep: Rep, start: Date, end: Date): InvoiceLi
         program: w.pipelineId === mappingConfig.programs.army.pipelineId ? "Army CA" : "Veteran G.I. Bill",
         eventAt: w.wonAt,
         eventDay: fmtDay(new Date(w.wonAt)),
-        event: "Won",
+        event: semesterShortOfStage(w.stageId) ? `Won · ${semesterShortOfStage(w.stageId)}` : "Won",
         rate,
         amount: rate,
         tier: plan.type === "per_won_tiered" ? (first ? `first ${plan.firstCount}` : "after") : "",

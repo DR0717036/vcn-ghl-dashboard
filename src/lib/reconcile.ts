@@ -11,7 +11,10 @@
 import { computeBountyBoard, standingOf } from "@/lib/bounties";
 import { computeCommission } from "@/lib/commission";
 import { resolveRange, type RangeKey } from "@/lib/dates";
-import { defaultSemester, semesters } from "@/lib/mapping-config";
+import { semesterChoice, semesters } from "@/lib/mapping-config";
+import { computeMilestoneByKey } from "@/lib/milestones";
+import { semesterExclusions } from "@/lib/semesters";
+import { submissionLedger } from "@/lib/submissions";
 import { computeRepOverview } from "@/lib/me/overview";
 import { computeRepPace } from "@/lib/me/pace";
 import { computeMySubmissions, repWonIn } from "@/lib/me/submissions";
@@ -347,12 +350,34 @@ function marketingCheck(range: DateRange, subsTotal: number | null, now: Date = 
   };
 }
 
+/** One semester's IAU App Submitted and Accepted figures: the admin table / card, the rep page, and the shared ledger, per rep (decision #117). */
+export interface SemesterCheck {
+  key: string;
+  label: string;
+  /** What the page shows by default for this semester: "submissions", "outcomes", "both" or null (neither). */
+  defaultFor: "submissions" | "outcomes" | "both" | null;
+  /** The admin Program Submissions IAU column total for this semester. */
+  adminSubmitted: number | null;
+  /** The admin IAU App Accepted card for this semester. */
+  adminAccepted: number | null;
+  /** The shared ledger's count of this semester's submissions (every owner). */
+  ledgerSubmitted: number;
+  reps: { userId: string; name: string; adminSubmitted: number; repSubmitted: number | null; ledgerSubmitted: number; adminAccepted: number; repAccepted: number | null }[];
+  /** Contacts this semester's counts leave out because their most recent stage change put them in another semester of the group. */
+  excludedContacts: number;
+  diffs: string[];
+}
+
 export interface ReconcileReport {
   range: ReconcileRange;
   label: string;
   /** Last successful core sync (ISO), so a report can be tied to the data it saw. */
   asOf: string | null;
   rows: ReconcileRow[];
+  /** The semester defaults in force at the time of the report (config/ghl-mapping.json semesters.defaults). */
+  semesterDefaults: { submissions: string; outcomes: string; through: string | null; mixed: boolean };
+  /** One check per configured semester: admin table = rep page = ledger for its submissions, admin card = rep page for its accepted. */
+  semesters: SemesterCheck[];
   /** The Enrolled / Won · Army card and one check per configured semester's Enrolled / Won card. */
   won: WonCheck[];
   /** This Month and This Week only; null for the other ranges. */
@@ -445,7 +470,8 @@ const show = (v: number | null) => (v === null ? "—" : String(v));
 
 export function reconcile(key: ReconcileRange, now: Date = new Date()): ReconcileReport {
   const range = resolveRange(key, now);
-  const sel = defaultSemester();
+  const choice = semesterChoice(null, now);
+  const sel = choice.submissions;
   // The admin side: the same calls the admin page makes for its Program Submissions table.
   const subs = computeSubmissions(range, sel);
   const commission = computeCommission(range, now);
@@ -538,6 +564,56 @@ export function reconcile(key: ReconcileRange, now: Date = new Date()): Reconcil
   const won = wonChecks(range, roster);
   const teamPace = isMonth || isWeek ? teamPaceCheck(key, now, commission, subs.value, subs.rows, roster) : null;
   const marketing = marketingCheck(range, subs.value, now);
+  const semesterChecks = semesterCheck(range, roster, choice);
   void NO_GROUP;
-  return { range: key, label: range.label, asOf: coverage().lastCoreSyncOkAt ?? null, rows, won, teamPace, marketing, allMatch: rows.every((r) => r.diffs.length === 0) && won.every((w) => w.diffs.length === 0) && (teamPace?.diffs.length ?? 0) === 0 && marketing.diffs.length === 0 };
+  const semesterDefaults = { submissions: choice.defaults.submissions.key, outcomes: choice.defaults.outcomes.key, through: choice.defaults.through, mixed: choice.defaults.mixed };
+  return {
+    range: key,
+    label: range.label,
+    asOf: coverage().lastCoreSyncOkAt ?? null,
+    rows,
+    semesterDefaults,
+    semesters: semesterChecks,
+    won,
+    teamPace,
+    marketing,
+    allMatch: rows.every((r) => r.diffs.length === 0) && won.every((w) => w.diffs.length === 0) && (teamPace?.diffs.length ?? 0) === 0 && marketing.diffs.length === 0 && semesterChecks.every((c) => c.diffs.length === 0),
+  };
+}
+
+/**
+ * Per semester (decision #117): the admin Program Submissions table's IAU column for that semester, each rep's page card for it, and
+ * the shared ledger must agree, rep by rep and in total; the admin IAU App Accepted card and the rep page's Accepted card must agree too.
+ */
+function semesterCheck(range: DateRange, roster: Rep[], choice: ReturnType<typeof semesterChoice>): SemesterCheck[] {
+  const ledger = submissionLedger(range.start, range.end);
+  const exclusions = semesterExclusions();
+  return semesters().map((s) => {
+    const admin = computeSubmissions(range, s);
+    const accepted = computeMilestoneByKey(s.acceptedKey, range);
+    const unavailable = admin.value === null;
+    const ledgerRows = ledger.filter((e) => e.key === s.submittedKey);
+    const diffs: string[] = [];
+    const reps = roster.map((rep) => {
+      const row = admin.rows.find((r) => r.userId === rep.userId);
+      const ms = computeMySubmissions(rep, range, s, s);
+      const adminSubmitted = unavailable ? 0 : (row?.iau ?? 0);
+      const repSubmitted = ms.veteran.submitted.achieved;
+      const ledgerSubmitted = ledgerRows.filter((e) => e.userId === rep.userId).length;
+      const adminAccepted = accepted?.reps.find((r) => r.userId === rep.userId)?.contacts ?? 0;
+      const repAccepted = ms.veteran.accepted.achieved;
+      if (!unavailable) {
+        if (repSubmitted !== adminSubmitted) diffs.push(`${rep.name} · ${s.short} submitted: admin table ${adminSubmitted} · rep page ${show(repSubmitted)}`);
+        if (ledgerSubmitted !== adminSubmitted) diffs.push(`${rep.name} · ${s.short} submitted: admin table ${adminSubmitted} · ledger ${ledgerSubmitted}`);
+        if (repAccepted !== adminAccepted) diffs.push(`${rep.name} · ${s.short} accepted: admin card ${adminAccepted} · rep page ${show(repAccepted)}`);
+      }
+      return { userId: rep.userId, name: rep.name, adminSubmitted, repSubmitted, ledgerSubmitted, adminAccepted, repAccepted };
+    });
+    // The IAU column's total (reps plus everyone else) is the ledger's count for the semester.
+    const adminSubmitted = unavailable ? null : admin.iau;
+    if (adminSubmitted !== null && adminSubmitted !== ledgerRows.length) diffs.push(`${s.short} submitted total: admin table ${adminSubmitted} · ledger ${ledgerRows.length}`);
+    const defaultFor = choice.defaults.submissions.key === s.key && choice.defaults.outcomes.key === s.key ? "both" : choice.defaults.submissions.key === s.key ? "submissions" : choice.defaults.outcomes.key === s.key ? "outcomes" : null;
+    const excludedContacts = [...exclusions.values()].filter((e) => e.excluded.includes(s.key)).length;
+    return { key: s.key, label: s.label, defaultFor, adminSubmitted, adminAccepted: accepted?.achieved ?? null, ledgerSubmitted: ledgerRows.length, reps, excludedContacts, diffs };
+  });
 }

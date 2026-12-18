@@ -1,7 +1,8 @@
 // Bounties (owner request 2026-11-18): the weekly bounty (first rep in a
 // Monday-to-Sunday week to reach N combined submissions) and the semester
-// bounty (most IAU App Submissions for one semester), as config/bounties.json
-// describes them. Shown on the rep dashboard's Bounties card, as a compact
+// races (most IAU App Submissions, or most Enrolled / Won, for one semester
+// inside a window; one race per semester since 2026-12-17, docs/DECISIONS.md
+// #117), as config/bounties.json describes them. Shown on the rep dashboard's Bounties card, as a compact
 // card in the admin Rep Performance section, and as a line in the Sunday
 // report. Counts come from the same milestone events as the scorecard
 // (first entry per contact, credited to the opportunity owner at the event);
@@ -11,11 +12,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { getDb } from "@/lib/db";
-import { addDays, fmtDay, nyDayKey, parseNyDay, startOfWeek } from "@/lib/dates";
-import { semesters, trackedMilestones } from "@/lib/mapping-config";
+import { addDays, fmtDay, nyDayKey, parseNyDay, resolveRange, startOfWeek } from "@/lib/dates";
+import { semesterByKey, trackedMilestones } from "@/lib/mapping-config";
 import { activeReps, type Rep } from "@/lib/reps";
+import { bountyWindow } from "@/lib/semesterRules";
 import { submissionEvents, submissionLedger } from "@/lib/submissions";
 import { HISTORY_START } from "@/lib/sync/core";
+import { semesterWonStage } from "@/lib/wonCards";
+import { wonOpps } from "@/lib/wonRow";
 
 const FILE = path.join(process.cwd(), "config", "bounties.json");
 
@@ -29,18 +33,25 @@ export interface WeeklyBountyConfig {
   since: string | null;
 }
 
+export type SemesterBountyCounts = "submitted" | "won";
+
 export interface SemesterBountyConfig {
   enabled: boolean;
   amount: number;
   semester: string;
   title: string;
+  /** What the race counts: IAU App Submitted entries, or Enrolled / Won in the semester's stage. */
+  counts: SemesterBountyCounts;
+  /** First New York day of the race (null = since milestone tracking began). */
   from: string | null;
+  /** Last New York day of the race, inclusive (null = open-ended). Once it has passed the race is final. */
   to: string | null;
 }
 
 export interface BountiesConfig {
   weekly: WeeklyBountyConfig | null;
-  semester: SemesterBountyConfig | null;
+  /** One race per entry (config key `semesters`; an older single `semester` object still loads as one race). */
+  semesters: SemesterBountyConfig[];
 }
 
 let cache: { mtimeMs: number; cfg: BountiesConfig } | null = null;
@@ -51,16 +62,21 @@ const day = (v: unknown): string | null => (typeof v === "string" && /^\d{4}-\d{
 
 /** config/bounties.json, re-read when the file changes on disk. Missing file = no bounties. */
 export function bountiesConfig(): BountiesConfig {
-  if (!fs.existsSync(FILE)) return { weekly: null, semester: null };
+  if (!fs.existsSync(FILE)) return { weekly: null, semesters: [] };
   const mtimeMs = fs.statSync(FILE).mtimeMs;
   if (cache && cache.mtimeMs === mtimeMs) return cache.cfg;
   const raw = JSON.parse(fs.readFileSync(FILE, "utf8")) as Record<string, unknown>;
   const w = (raw.weekly ?? null) as Record<string, unknown> | null;
-  const s = (raw.semester ?? null) as Record<string, unknown> | null;
+  const semRaw = Array.isArray(raw.semesters) ? (raw.semesters as Record<string, unknown>[]) : raw.semester && typeof raw.semester === "object" ? [raw.semester as Record<string, unknown>] : [];
   const target = w ? Math.max(1, Math.round(num(w.target, 6))) : 6;
   const cfg: BountiesConfig = {
     weekly: w && w.enabled !== false ? { enabled: true, amount: num(w.amount, 0), target, title: str(w.title, `first rep this week to reach ${target} submissions`), counts: str(w.counts, "IAU App Submitted + Army CA 101 submitted, mixed"), since: day(w.since) } : null,
-    semester: s && s.enabled !== false ? { enabled: true, amount: num(s.amount, 0), semester: str(s.semester, ""), title: str(s.title, "most IAU App Submissions"), from: day(s.from), to: day(s.to) } : null,
+    semesters: semRaw
+      .filter((s) => s && s.enabled !== false && typeof s.semester === "string" && s.semester.trim())
+      .map((s) => {
+        const counts: SemesterBountyCounts = s.counts === "won" ? "won" : "submitted";
+        return { enabled: true, amount: num(s.amount, 0), semester: str(s.semester, ""), title: str(s.title, counts === "won" ? "most IAU enrollments" : "most IAU App Submissions"), counts, from: day(s.from), to: day(s.to) };
+      }),
   };
   cache = { mtimeMs, cfg };
   return cfg;
@@ -114,16 +130,32 @@ export interface SemesterBounty {
   amount: number;
   title: string;
   semester: { key: string; label: string; short: string };
-  /** "since tracking began" or "Oct 20, 2026 – today" */
+  /** What the race counts. */
+  counts: SemesterBountyCounts;
+  /** "IAU App Submitted" or "Enrolled / Won". */
+  countsLabel: string;
+  /** "since tracking began" or "Dec 14, 2026 – today" or "Oct 20 – Dec 31, 2026" */
   windowText: string;
+  from: string | null;
+  to: string | null;
+  /** True while the race is running. */
+  open: boolean;
+  /** True once the race's last day has passed: the standings are its final count. */
+  final: boolean;
+  notStarted: boolean;
+  /** "ends Thursday, Dec 31, 11:59 PM" / "final · ended Dec 31, 2026" / "open-ended" */
+  endsText: string;
   standings: Standing[];
   leader: Standing | null;
+  /** The leader of a final race with at least one counted event (ties: the first listed shares the place). */
+  winner: Standing | null;
 }
 
 export interface BountyBoard {
   asOf: string;
   weekly: WeeklyBounty | null;
-  semester: SemesterBounty | null;
+  /** Every configured semester race, open ones first, then final ones. */
+  semesters: SemesterBounty[];
   notes: string[];
 }
 
@@ -258,28 +290,61 @@ export function backfillWeeklyWinners(cfg: WeeklyBountyConfig, now: Date, weeks 
   }
 }
 
-/** The semester bounty: IAU App Submitted entries for the configured semester, per rep on the team today. */
+const nyDayEnd = (d: string): Date | undefined => {
+  const x = parseNyDay(d);
+  return x ? addDays(x, 1) : undefined;
+};
+
+/**
+ * One semester race: the configured semester's IAU App Submitted entries (or
+ * its Enrolled / Won, by the owner at the won event) inside the race's
+ * window, per rep on the team today. A race whose last day has passed is
+ * final and keeps its standings.
+ */
 export function computeSemesterBounty(cfg: SemesterBountyConfig, now: Date): SemesterBounty | null {
-  const sem = semesters().find((s) => s.key.toLowerCase() === cfg.semester.toLowerCase());
+  const sem = semesterByKey(cfg.semester);
   if (!sem) return null;
-  const m = trackedMilestones().find((x) => x.key === sem.submittedKey);
-  if (!m) return null;
-  const fromDate = cfg.from ? (parseNyDay(cfg.from) as Date) : null;
-  const toDate = cfg.to ? addDays(parseNyDay(cfg.to) as Date, 1) : null;
-  const start = fromDate ? fromDate.toISOString() : HISTORY_START;
-  const end = toDate && toDate.getTime() < now.getTime() ? toDate.toISOString() : now.toISOString();
-  // The semester's IAU App submissions from the shared ledger (the same list Program Submissions counts).
-  const events = submissionLedger(new Date(start), new Date(end))
-    .filter((x) => x.key === m.key)
-    .map((x) => ({ userId: x.userId, time: x.time }));
+  const win = bountyWindow(cfg.from, cfg.to, now, HISTORY_START, parseNyDay, nyDayEnd);
+  let events: { userId: string | null; time: string }[] = [];
+  if (cfg.counts === "won") {
+    const stage = semesterWonStage(sem);
+    if (!stage) return null;
+    // Wons in the semester's Enrolled Won stage (the same list as the Enrolled / Won · <semester> card), credited to the owner at the won event.
+    const range = resolveRange("custom", now, { from: cfg.from ?? HISTORY_START.slice(0, 10), to: cfg.to ?? nyDayKey(now) });
+    events = wonOpps("period", range)
+      .filter((o) => o.programKind === "veteran" && o.stageId === stage.stageId && o.wonAt !== null && o.wonAt >= win.start && o.wonAt < win.end)
+      .map((o) => ({ userId: o.assignedTo, time: o.wonAt as string }));
+  } else {
+    const m = trackedMilestones().find((x) => x.key === sem.submittedKey);
+    if (!m) return null;
+    // The semester's IAU App submissions from the shared ledger (the same list Program Submissions counts).
+    events = submissionLedger(new Date(win.start), new Date(win.end))
+      .filter((x) => x.key === m.key)
+      .map((x) => ({ userId: x.userId, time: x.time }));
+  }
   const standings = standingsFor(activeReps(now), events, null);
+  const fromDate = cfg.from ? parseNyDay(cfg.from) : undefined;
+  const toDate = cfg.to ? parseNyDay(cfg.to) : undefined;
+  const fromText = fromDate ? fmtDay(fromDate) : "since tracking began";
+  const windowText = toDate ? `${fromText} – ${fmtDay(toDate)}` : fromDate ? `${fromText} – today` : fromText;
+  const endsText = win.final && toDate ? `final · ended ${fmtDay(toDate)}` : win.notStarted && fromDate ? `starts ${fmtDay(fromDate)}` : toDate ? `ends ${toDate.toLocaleDateString("en-US", { weekday: "long", timeZone: "America/New_York" })}, ${fmtDay(toDate)}, 11:59 PM` : "open-ended";
+  const leader = standings.find((s) => s.count > 0) ?? null;
   return {
     amount: cfg.amount,
     title: cfg.title,
     semester: { key: sem.key, label: sem.label, short: sem.short },
-    windowText: fromDate ? `${fmtDay(fromDate)} – ${toDate ? fmtDay(addDays(toDate, -1)) : "today"}` : toDate ? `since tracking began – ${fmtDay(addDays(toDate, -1))}` : "since tracking began",
+    counts: cfg.counts,
+    countsLabel: cfg.counts === "won" ? "Enrolled / Won" : "IAU App Submitted",
+    windowText,
+    from: cfg.from,
+    to: cfg.to,
+    open: win.open,
+    final: win.final,
+    notStarted: win.notStarted,
+    endsText,
     standings,
-    leader: standings.find((s) => s.count > 0) ?? null,
+    leader,
+    winner: win.final ? leader : null,
   };
 }
 
@@ -291,13 +356,18 @@ export function computeBountyBoard(now: Date, weekStart: Date = startOfWeek(now)
     backfillWeeklyWinners(cfg.weekly, now);
     weekly = computeWeeklyBounty(cfg.weekly, weekStart, now);
   }
-  const semester = cfg.semester ? computeSemesterBounty(cfg.semester, now) : null;
+  const semestersList = cfg.semesters.map((c) => computeSemesterBounty(c, now)).filter((x): x is SemesterBounty => x !== null);
+  semestersList.sort((a, b) => Number(a.final) - Number(b.final));
   const notes = [
     "Bounties are set in config/bounties.json; the amounts are the owner's, not commission, and the official payout decision is made outside this dashboard.",
     ...(weekly ? [`Weekly bounty — ${usd(weekly.amount)} to the ${weekly.title} (${weekly.counts}): combined submissions inside the Monday-to-Sunday week (New York), the same first-entry-per-contact events as Program Submissions, credited to the opportunity owner at the event. The first rep whose ${n(weekly.target)}th submission of the week lands claims it; it resets every Monday, and winners are kept in the cache from the week of ${cfg.weekly?.since ?? "the bounty's start"}.`] : []),
-    ...(semester ? [`Semester bounty — ${usd(semester.amount)} to the rep with the ${semester.title}: IAU App Submitted (${semester.semester.label}) first entries per contact, ${semester.windowText}, among the reps on the team today; ties share a place.`] : []),
+    ...semestersList.map((s) =>
+      s.counts === "won"
+        ? `${s.semester.label} race — ${usd(s.amount)} to the rep with the ${s.title}: opportunities that became won in the "Enrolled Won (${s.semester.label})" stage (status won, once per opportunity id), credited to the owner at the won event, ${s.windowText}, among the reps on the team today; ties share a place${s.final ? "; the race is final" : ""}.`
+        : `${s.semester.label} race — ${usd(s.amount)} to the rep with the ${s.title}: IAU App Submitted (${s.semester.label}) first entries per contact, ${s.windowText}, among the reps on the team today; ties share a place${s.final ? "; the race is final" : ""}.`,
+    ),
   ];
-  return { asOf: now.toISOString(), weekly, semester, notes };
+  return { asOf: now.toISOString(), weekly, semesters: semestersList, notes };
 }
 
 /** One rep's view of a bounty's standings. */

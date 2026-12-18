@@ -133,7 +133,15 @@ export interface MySubmissions {
   commission: { amount: number | null; label: string; otherWon: { count: number; amount: number; stages: string[] } };
   best: BestMonth | null;
   army: { ca101: MyMilestoneCard; approval: MyMilestoneCard; deadline: DeadlineList; won: MyWonCard };
-  veteran: { submitted: MyMilestoneCard; accepted: MyMilestoneCard; won: MyWonCard; semester: { key: string; label: string; short: string } };
+  veteran: {
+    submitted: MyMilestoneCard;
+    accepted: MyMilestoneCard;
+    won: MyWonCard;
+    /** The semester of the IAU App Submitted card (and the dropdown's explicit choice, when any). */
+    semester: { key: string; label: string; short: string };
+    /** The semester of the Accepted and Enrolled / Won cards: the same unless the page shows the defaults and they differ (Spring Session 1 outcomes through Dec 31, 2026). */
+    outcomeSemester: { key: string; label: string; short: string };
+  };
   notes: string[];
 }
 
@@ -384,7 +392,7 @@ export function approvalDeadlines(rep: Rep, now: Date): DeadlineList {
 
 // ---- the section -----------------------------------------------------------------------------------------
 
-export function computeMySubmissions(rep: Rep, range: DateRange, semester: Semester): MySubmissions {
+export function computeMySubmissions(rep: Rep, range: DateRange, semester: Semester, outcomes: Semester = semester): MySubmissions {
   const now = range.asOf;
   const singleDay = range.key === "today" || range.key === "yesterday";
   const subs = computeSubmissions(range, "all");
@@ -412,7 +420,7 @@ export function computeMySubmissions(rep: Rep, range: DateRange, semester: Semes
   const ca101 = milestoneCard(CA101_KEY, rep, range, "Army CA 101 Submissions", (m) => `Army CA · ${m.reportingGroup} · "${m.stageName}" · reached in period`, subPrice);
   const approval = milestoneCard(APPROVAL_KEY, rep, range, "Awaiting Supervisor Approval", (m) => `Army CA · ${m.reportingGroup} · awaiting approval · entered in period`, subPrice);
   const submitted = milestoneCard(semester.submittedKey, rep, range, `${semester.short} Application Submissions`, (m) => `Veteran G.I. Bill · ${semester.label} (${m.reportingGroup}) · "${m.stageName}" · reached in period`, subPrice);
-  const accepted = milestoneCard(semester.acceptedKey, rep, range, `${semester.short} Accepted`, (m) => `Veteran G.I. Bill · ${semester.label} (${m.reportingGroup}) · accepted in period`, subPrice);
+  const accepted = milestoneCard(outcomes.acceptedKey, rep, range, `${outcomes.short} Accepted`, (m) => `Veteran G.I. Bill · ${outcomes.label} (${m.reportingGroup}) · accepted in period`, subPrice);
   const missing = (key: string, program: "army" | "veteran", title: string): MyMilestoneCard => ({
     key,
     title,
@@ -445,9 +453,10 @@ export function computeMySubmissions(rep: Rep, range: DateRange, semester: Semes
     },
     veteran: {
       submitted: submitted ?? missing(semester.submittedKey, "veteran", `${semester.short} Application Submissions`),
-      accepted: accepted ?? missing(semester.acceptedKey, "veteran", `${semester.short} Accepted`),
-      won: wonCard(rep, range, "veteran", semester, wonPrice),
+      accepted: accepted ?? missing(outcomes.acceptedKey, "veteran", `${outcomes.short} Accepted`),
+      won: wonCard(rep, range, "veteran", outcomes, wonPrice),
       semester: { key: semester.key, label: semester.label, short: semester.short },
+      outcomeSemester: { key: outcomes.key, label: outcomes.label, short: outcomes.short },
     },
     notes: [
       "Every card is the admin Submissions card of the same name filtered to you: the same events, the same counting rules, compared with the same previous period, for the date range in the bar at the top.",
@@ -455,7 +464,9 @@ export function computeMySubmissions(rep: Rep, range: DateRange, semester: Semes
       "Est. commission (this range) — the line under Combined submissions is the admin Program Submissions table's commission cell for you, from the same calculation: every counted submission or won inside the range, priced by calendar month under your plan. The six cards below break it down by stage; a won in a Veteran stage that is not a semester's Enrolled Won stage is paid but sits on no card, so it is noted on that line.",
       "Best month — your highest calendar-month total of combined submissions since milestone tracking began; 'away from beating it' is what this month still needs to pass it.",
       `5-day deadline — every open opportunity of yours sitting in "Supervisor Approval (5 days)" right now, with ${n(APPROVAL_DEADLINE_DAYS)} calendar days from the time it entered the stage: GHL's own stage-entry time (lastStageChangeAt) when it has one, otherwise the time the dashboard recorded the entry, otherwise when the dashboard first saw it there (marked estimated). Yellow under 2 days, red under 24 hours, 'Expired' once the deadline has passed. The countdown ticks on your screen; the dashboard never writes to GHL.`,
-      `Semester — the three Veteran cards show ${semester.label}; pick another with the dropdown. Combined submissions and the goal count every semester.`,
+      semester.key === outcomes.key
+        ? `Semester — the three Veteran cards show ${semester.label}; pick another with the dropdown. Combined submissions and the goal count every semester.`
+        : `Semester — IAU App Submitted shows ${semester.label} and Accepted / Enrolled Won show ${outcomes.label} (the current defaults); pick one semester for all three with the dropdown. Combined submissions and the goal count every semester.`,
       "Enrolled / Won — opportunity status = won (the first won transition per opportunity id), credited to the owner at the won event; the Veteran card counts wons in the selected semester's Enrolled Won stage.",
       plan
         ? `Est. commission — the second figure on a card is what its events earn under your plan (${planText(plan)}): a per-submission plan pays on CA 101 and IAU App Submitted, a per-won plan on Enrolled / Won; a card whose event does not pay shows the count alone. Each event is priced in its own calendar month through the end of the range, exactly as the admin commission table prices it, so the card, its chart's right axis, and its drilldown total all agree. Estimates from dashboard counts; the official commission calculation is done outside this dashboard.`

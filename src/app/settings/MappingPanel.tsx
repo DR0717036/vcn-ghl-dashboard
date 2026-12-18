@@ -9,7 +9,8 @@ import { nextScheduledInstant, scheduleLabel, weeklyReportConfig } from "@/lib/w
 import { gmailConfigured } from "@/lib/mailer";
 import { CORE_SYNC_KIND } from "@/lib/sync/core";
 import { explainSyncSummary, fmtBytes, runningTooLong } from "@/lib/syncStatus";
-import { funnelOnlyForStage, mappedTags, mappingConfig, milestoneForStage } from "@/lib/mapping-config";
+import { funnelOnlyForStage, mappedTags, mappingConfig, milestoneForStage, semesterDefaults, semesterDefaultsText, semesters, trackedMilestones } from "@/lib/mapping-config";
+import { semesterConflicts } from "@/lib/semesters";
 import {
   KEY_PREFIX,
   MAPPING_SYNC_KIND,
@@ -179,6 +180,13 @@ export default async function MappingPanel() {
   const gmail = gmailConfigured();
   const anthropicKeySet = Boolean(process.env.ANTHROPIC_API_KEY?.trim());
   const duration = (a: string, b: string | null) => (b ? `${Math.max(1, Math.round((Date.parse(b) - Date.parse(a)) / 60000))} min` : "running");
+
+  // Decision #117: the Veteran semesters side by side (stages, tags, the defaults in force today) and the contacts carrying markers of two semesters.
+  const semList = semesters();
+  const semDefaults = semesterDefaults(reportNow);
+  const semConflicts = semesterConflicts();
+  const semLabel = (key: string | null) => semList.find((s) => s.key === key)?.label ?? key ?? "—";
+  const milestoneByKey = (key: string) => trackedMilestones().find((m) => m.key === key);
 
   const location = pick<LocationSnapshot>(rows, "location");
   const pipelines = pick<PipelinesSnapshot>(rows, "pipelines");
@@ -951,6 +959,135 @@ export default async function MappingPanel() {
         <p className="note">
           Won rule: {mappingConfig.wonRule} Dollar amounts are labeled &quot;{mappingConfig.valueLabel}&quot;.
         </p>
+      </section>
+
+      {/* ---- Veteran semesters (decision #117) ---- */}
+      <section className="card" id="semesters" data-semesters={semList.length} data-semester-conflicts={semConflicts.length} data-semester-default-submissions={semDefaults.submissions.key} data-semester-default-outcomes={semDefaults.outcomes.key}>
+        <h2>Veteran G.I. Bill semesters</h2>
+        <p className="note">
+          From <span className="mono">config/ghl-mapping.json</span> (semesters). A submission, acceptance or won belongs to the semester its stage names, never to a date window. {semesterDefaultsText(semDefaults)}
+          {semDefaults.through ? " The switch date lives in the config (semesters.defaults.outcomes.through), not in code." : ""}
+        </p>
+        <div className="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Semester</th>
+                <th>Default today for</th>
+                <th>IAU App Submitted stage</th>
+                <th>IAU App Accepted stage</th>
+                <th>Enrolled Won stage</th>
+                <th>Signed stage (funnel only)</th>
+                <th>Tags (informational)</th>
+                <th>Applications</th>
+              </tr>
+            </thead>
+            <tbody>
+              {semList.map((sem) => {
+                const stageCell = (key: string) => {
+                  const m = milestoneByKey(key);
+                  if (!m) return <span className="pill pill-warn">not configured</span>;
+                  const live = liveStage(m.pipelineId, m.stageId);
+                  const sc = stageCount(m.stageId);
+                  return (
+                    <>
+                      {live?.name ?? m.stageName}
+                      {live ? live.name === m.stageName ? <span className="pill pill-ok">matches</span> : <span className="pill pill-warn">name differs</span> : <span className="pill pill-info">live data unavailable</span>}
+                      <div className="note">{sc ? `${num(sc.totalAll)} in stage now` : ""}</div>
+                    </>
+                  );
+                };
+                const signed = sem.signedStageId ? liveStage(mappingConfig.programs.veteran.pipelineId, sem.signedStageId) : undefined;
+                const role = semDefaults.submissions.key === sem.key && semDefaults.outcomes.key === sem.key ? "every Veteran figure" : semDefaults.submissions.key === sem.key ? "IAU App Submitted" : semDefaults.outcomes.key === sem.key ? `IAU App Accepted and Enrolled / Won${semDefaults.through ? ` (through ${semDefaults.through})` : ""}` : "—";
+                return (
+                  <tr key={sem.key} data-semester-row={sem.key}>
+                    <td>
+                      <b>{sem.label}</b>
+                      <div className="note">
+                        {sem.key} · {sem.short}
+                        {sem.conflictGroup ? ` · exclusive group ${sem.conflictGroup}` : ""}
+                      </div>
+                    </td>
+                    <td>{role === "—" ? <span className="note">not a default (selectable in the dropdown)</span> : <span className="pill pill-ok">{role}</span>}</td>
+                    <td>{stageCell(sem.submittedKey)}</td>
+                    <td>{stageCell(sem.acceptedKey)}</td>
+                    <td>{stageCell(sem.wonKey)}</td>
+                    <td>{sem.signedStageId ? (signed?.name ?? sem.signedStageId) : <span className="note">none in GHL</span>}</td>
+                    <td>
+                      {(sem.tags ?? []).length === 0
+                        ? <span className="note">none</span>
+                        : (sem.tags ?? []).map((t) => (
+                            <span key={t} className={`pill ${!tags.data ? "pill-info" : liveTagNames.has(t.toLowerCase()) ? "pill-ok" : "pill-warn"}`} title={!tags.data ? "live tag list unavailable" : liveTagNames.has(t.toLowerCase()) ? "exists in GHL" : "not found in GHL's tag list"}>
+                              {t}
+                            </span>
+                          ))}
+                    </td>
+                    <td className="note">
+                      {sem.submissionsFrom ? `from ${sem.submissionsFrom}` : ""}
+                      {sem.submissionsFrom && sem.submissionsClosed ? " · " : ""}
+                      {sem.submissionsClosed ? `closed ${sem.submissionsClosed}` : ""}
+                      {!sem.submissionsFrom && !sem.submissionsClosed ? "—" : ""}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <h3>Contacts with markers of two semesters</h3>
+        <p className="note">
+          A contact whose opportunity entered (or sits in) a stage of one semester and carries a stage or tag of another. The most recent stage change decides the semester it belongs to; a tag never overrides a stage. Within an exclusive group the other semester&apos;s counts leave the contact out. Fix the markers in GHL if the decision is wrong; nothing here writes to GHL.
+        </p>
+        {semConflicts.length === 0 ? (
+          <p className="note">No contact carries markers of two semesters right now.</p>
+        ) : (
+          <div className="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Contact</th>
+                  <th>Markers (newest first)</th>
+                  <th>Belongs to</th>
+                  <th>Left out of</th>
+                </tr>
+              </thead>
+              <tbody>
+                {semConflicts.map((c) => (
+                  <tr key={c.who} data-semester-conflict={c.who}>
+                    <td>
+                      {c.ghlUrl ? (
+                        <a href={c.ghlUrl} target="_blank" rel="noreferrer">
+                          {c.name ?? c.contactId}
+                        </a>
+                      ) : (
+                        c.name ?? c.who
+                      )}
+                    </td>
+                    <td>
+                      {c.markers.map((m, i) => (
+                        <div key={i} className="note">
+                          {semLabel(m.semesterKey)} · {m.what}
+                          {m.at ? ` · ${when(m.at)}` : ""}
+                        </div>
+                      ))}
+                    </td>
+                    <td>
+                      {c.decision.key ? (
+                        <>
+                          <b>{semLabel(c.decision.key)}</b>
+                          <div className="note">by {c.decision.basis === "stage" ? "most recent stage change" : "tag"}</div>
+                        </>
+                      ) : (
+                        <span className="pill pill-warn">undecided (tags disagree)</span>
+                      )}
+                    </td>
+                    <td>{c.excludedFrom.length > 0 ? c.excludedFrom.map((k) => semLabel(k)).join(", ") : <span className="note">— (not an exclusive pair)</span>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
       {/* ---- Pipelines and stages ---- */}

@@ -145,7 +145,7 @@ function BountiesTile({ o }: { o: RepOverview }) {
   const b: RepBounties = o.bounties;
   const rankDelta = r.delta === null ? null : r.delta > 0 ? { cls: "delta-up", text: `▲ up ${n(r.delta)} vs last month (#${r.lastRank})` } : r.delta < 0 ? { cls: "delta-down", text: `▼ down ${n(-r.delta)} vs last month (#${r.lastRank})` } : { cls: "delta-flat", text: `same as last month (#${r.lastRank})` };
   const w = b.weekly;
-  const s = b.semester;
+  const races = b.semesters;
   const wMine = w?.mine?.count ?? 0;
   const wPct = w ? Math.min(100, (wMine / Math.max(1, w.target)) * 100) : 0;
   return (
@@ -210,40 +210,56 @@ function BountiesTile({ o }: { o: RepOverview }) {
           {w.recentWinners.length > 0 ? <div className="note me-bounty-history">Last week{w.recentWinners.length > 1 ? "s" : ""}: {w.recentWinners.slice(0, 3).map((x) => `${x.name} (${x.weekLabel})`).join(" · ")}</div> : null}
         </div>
       ) : null}
-      {s ? (
-        <div className="me-bounty">
-          <div className="me-bounty-head">
-            <b className="me-bounty-amt">{usd(s.amount)}</b> <span>semester bounty</span>
-            {s.mine && s.leader && s.mine.count > 0 && s.mine.place === 1 ? <span className="pill pill-ok">leading</span> : null}
-          </div>
-          <div className="note">{s.title}</div>
-          <div className="me-bounty-standing">
-            You: <b>{n(s.mine?.count ?? 0)}</b>
-            {s.mine ? ` · #${n(s.mine.place)} of ${n(s.standings.length)}` : ""}
-            {s.leader ? (
-              s.leader.userId === s.mine?.userId && s.mine ? (
-                <>
-                  {" · "}
-                  <span className="delta-up">you lead</span>
-                  {s.standings[1] && s.standings[1].count > 0 ? ` by ${n(s.mine.count - s.standings[1].count)} over ${s.standings[1].name}` : ""}
-                </>
+      {races.map((s) => {
+        const iWon = Boolean(s.final && s.winner && s.mine && s.winner.userId === s.mine.userId);
+        const unit = s.counts === "won" ? "enrollments" : "submissions";
+        return (
+          <div key={s.semester.key} className={`me-bounty${s.final ? " is-claimed" : ""}`} data-bounty-semester={s.semester.key} data-bounty-final={s.final ? "1" : "0"}>
+            <div className="me-bounty-head">
+              <b className="me-bounty-amt">{usd(s.amount)}</b> <span>{s.semester.label} race</span>
+              {s.final ? (
+                <span className="pill pill-gold">
+                  {s.semester.short} — final{s.winner ? <> · <span className="pill-name">{iWon ? "you" : s.winner.name}</span></> : " · no winner"}
+                </span>
+              ) : s.mine && s.leader && s.mine.count > 0 && s.mine.place === 1 ? (
+                <span className="pill pill-ok">leading</span>
+              ) : s.notStarted ? (
+                <span className="pill pill-info">not started</span>
               ) : (
-                <>
-                  {" · leader "}
-                  <b>{s.leader.name}</b> {n(s.leader.count)}
-                  {s.gap !== null ? ` · gap ${n(s.gap)}` : ""}
-                </>
-              )
-            ) : (
-              " · no submissions yet"
-            )}
+                <span className="pill pill-info">open</span>
+              )}
+            </div>
+            <div className="note">
+              {s.title} · {s.countsLabel}
+            </div>
+            <div className="me-bounty-standing">
+              You: <b>{n(s.mine?.count ?? 0)}</b>
+              {s.mine ? ` · #${n(s.mine.place)} of ${n(s.standings.length)}` : ""}
+              {s.leader ? (
+                s.leader.userId === s.mine?.userId && s.mine ? (
+                  <>
+                    {" · "}
+                    <span className="delta-up">{s.final ? "you won" : "you lead"}</span>
+                    {s.standings[1] && s.standings[1].count > 0 ? ` by ${n(s.mine.count - s.standings[1].count)} over ${s.standings[1].name}` : ""}
+                  </>
+                ) : (
+                  <>
+                    {s.final ? " · winner " : " · leader "}
+                    <b>{s.leader.name}</b> {n(s.leader.count)}
+                    {s.gap !== null && !s.final ? ` · gap ${n(s.gap)}` : ""}
+                  </>
+                )
+              ) : (
+                ` · no ${unit} yet`
+              )}
+            </div>
+            <div className="note">
+              {s.windowText} · {s.endsText}
+            </div>
           </div>
-          <div className="note">
-            {s.semester.label} · {s.windowText}
-          </div>
-        </div>
-      ) : null}
-      {!w && !s ? <div className="note">No bounties are configured right now.</div> : null}
+        );
+      })}
+      {!w && races.length === 0 ? <div className="note">No bounties are configured right now.</div> : null}
     </div>
   );
 }

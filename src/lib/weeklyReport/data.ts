@@ -17,7 +17,8 @@ import { computeResponseTimes, computeStale } from "@/lib/conversations";
 import { getDb, getState, latestSyncRuns } from "@/lib/db";
 import { addDays, dayKeysBetween, fmtDateTime, fmtDay, fmtRange, fmtRangeShort, nyDayKey, nyParts, parseNyDay, resolveRange, startOfDay, type DateRange } from "@/lib/dates";
 import { buildLeads, computeAssignedByUser, computeOutcomes, computeStaleLeads } from "@/lib/leads";
-import { semesters, trackedMilestones } from "@/lib/mapping-config";
+import { semesterDefaults, semesterDefaultsText, semesters, trackedMilestones } from "@/lib/mapping-config";
+import { wonListFor } from "@/lib/wonCards";
 import { analyzeMessaging, keywordCard, replyRateCard } from "@/lib/messaging";
 import { coverage, fmtMinutes, kpiLeadsAssigned, kpiNewLeads, kpiTalkTime } from "@/lib/metrics";
 import { computeMilestoneByKey } from "@/lib/milestones";
@@ -210,7 +211,8 @@ export interface WeeklyReportData {
   /** The bounties (config/bounties.json) for the report week, as of the build; null when none is configured. */
   bounties: {
     weekly: { amount: number; target: number; title: string; counts: string; open: boolean; claimedBy: string | null; claimedDay: string | null; leader: { name: string; count: number } | null; standings: { name: string; count: number }[] } | null;
-    semester: { amount: number; title: string; semesterLabel: string; leader: { name: string; count: number } | null; runnerUp: { name: string; count: number } | null; standings: { name: string; count: number }[] } | null;
+    /** Every semester race (open first, then final). */
+    semesters: { amount: number; title: string; semesterLabel: string; semesterShort: string; counts: "submitted" | "won"; countsLabel: string; windowText: string; final: boolean; open: boolean; endsText: string; leader: { name: string; count: number } | null; runnerUp: { name: string; count: number } | null; standings: { name: string; count: number }[] }[];
   };
   topPerformer: RepRow | null;
   biggestImprover: { rep: RepRow; delta: number } | null;
@@ -225,7 +227,10 @@ export interface WeeklyReportData {
     expectedToday: number | null;
     team: { mtd: number; quota: number; projected: number | null; neededPerDay: number | null; othersMtd: number };
     reps: RepPace[];
-    semesters: { key: string; label: string; short: string; submittedMtd: number | null; acceptedMtd: number | null; submittedToDate: number | null; acceptedToDate: number | null }[];
+    /** One tile per configured semester: month-to-date and to-date submitted / accepted / won, and which figures it is the default for today. */
+    semesters: { key: string; label: string; short: string; submittedMtd: number | null; acceptedMtd: number | null; wonMtd: number; submittedToDate: number | null; acceptedToDate: number | null; wonToDate: number | null; defaultFor: "submissions" | "outcomes" | "both" | null; window: string | null }[];
+    /** The semester defaults in force (config/ghl-mapping.json semesters.defaults). */
+    semesterDefaults: { submissions: string; outcomes: string; through: string | null; mixed: boolean; text: string };
     toDateSince: string | null;
     commissionMtd: number;
   };
@@ -290,7 +295,7 @@ function bountiesFor(weekStart: Date, now: Date): WeeklyReportData["bounties"] {
   const slim = (s: { name: string; count: number }[]) => s.filter((x) => x.count > 0).slice(0, 5).map((x) => ({ name: x.name, count: x.count }));
   return {
     weekly: b.weekly ? { amount: b.weekly.amount, target: b.weekly.target, title: b.weekly.title, counts: b.weekly.counts, open: b.weekly.open, claimedBy: b.weekly.claimed?.name ?? null, claimedDay: b.weekly.claimed?.dayText ?? null, leader: b.weekly.leader ? { name: b.weekly.leader.name, count: b.weekly.leader.count } : null, standings: slim(b.weekly.standings) } : null,
-    semester: b.semester ? { amount: b.semester.amount, title: b.semester.title, semesterLabel: b.semester.semester.label, leader: b.semester.leader ? { name: b.semester.leader.name, count: b.semester.leader.count } : null, runnerUp: b.semester.standings[1] && b.semester.standings[1].count > 0 ? { name: b.semester.standings[1].name, count: b.semester.standings[1].count } : null, standings: slim(b.semester.standings) } : null,
+    semesters: b.semesters.map((s) => ({ amount: s.amount, title: s.title, semesterLabel: s.semester.label, semesterShort: s.semester.short, counts: s.counts, countsLabel: s.countsLabel, windowText: s.windowText, final: s.final, open: s.open, endsText: s.endsText, leader: s.leader ? { name: s.leader.name, count: s.leader.count } : null, runnerUp: s.standings[1] && s.standings[1].count > 0 ? { name: s.standings[1].name, count: s.standings[1].count } : null, standings: slim(s.standings) })),
   };
 }
 
@@ -485,13 +490,17 @@ export function buildWeeklyReport(weekStart: Date, now: Date): WeeklyReportData 
   // stage-entry time for contacts already in the stage then (the dashboard's history start, not the sync date).
   const toDateStart = cov.firstCoreSyncAt ? new Date(Date.parse(HISTORY_START) + 12 * 3_600_000) : null; // the New York day of the history start
   const toDate = toDateStart ? resolveRange("custom", now, { from: fmtKey(toDateStart), to: fmtKey(now) }) : null;
+  const semDefaults = semesterDefaults(now);
   const semRows = semesters().map((s) => {
     const sm = computeMilestoneByKey(s.submittedKey, month);
     const am = computeMilestoneByKey(s.acceptedKey, month);
     const st = toDate ? computeMilestoneByKey(s.submittedKey, toDate) : undefined;
     const at = toDate ? computeMilestoneByKey(s.acceptedKey, toDate) : undefined;
-    return { key: s.key, label: s.label, short: s.short, submittedMtd: sm?.achieved ?? null, acceptedMtd: am?.achieved ?? null, submittedToDate: st?.achieved ?? null, acceptedToDate: at?.achieved ?? null };
+    const defaultFor = semDefaults.submissions.key === s.key && semDefaults.outcomes.key === s.key ? ("both" as const) : semDefaults.submissions.key === s.key ? ("submissions" as const) : semDefaults.outcomes.key === s.key ? ("outcomes" as const) : null;
+    const window = s.submissionsClosed ? `applications closed ${fmtDay(parseNyDay(s.submissionsClosed) as Date)}` : s.submissionsFrom ? `applications since ${fmtDay(parseNyDay(s.submissionsFrom) as Date)}` : null;
+    return { key: s.key, label: s.label, short: s.short, submittedMtd: sm?.achieved ?? null, acceptedMtd: am?.achieved ?? null, wonMtd: wonListFor(month, "veteran", s).length, submittedToDate: st?.achieved ?? null, acceptedToDate: at?.achieved ?? null, wonToDate: toDate ? wonListFor(toDate, "veteran", s).length : null, defaultFor, window };
   });
+  const semesterDefaultsOut = { submissions: semDefaults.submissions.key, outcomes: semDefaults.outcomes.key, through: semDefaults.through, mixed: semDefaults.mixed, text: semesterDefaultsText(semDefaults) };
 
   // ---- 4. funnel ---------------------------------------------------------------------------
   const acceptedSum = (r: DateRange): { v: number | null; why?: string } => {
@@ -729,6 +738,7 @@ export function buildWeeklyReport(weekStart: Date, now: Date): WeeklyReportData 
       team: { mtd: teamMtd, quota: teamQuota, projected: project(teamMtd), neededPerDay: teamQuota > 0 ? needed(teamMtd, teamQuota) : null, othersMtd: monthSubs.others?.total ?? 0 },
       reps: [...paceReps].sort((a, b) => (b.quotaPct ?? -1) - (a.quotaPct ?? -1) || b.mtd - a.mtd),
       semesters: semRows,
+      semesterDefaults: semesterDefaultsOut,
       toDateSince: toDateStart ? fmtDay(toDateStart) : null,
       commissionMtd: commission.totalCommissionMtd,
     },

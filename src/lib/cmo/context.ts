@@ -182,6 +182,11 @@ export interface CmoLiveInput {
     months: { month: string; partial: boolean; spend: number; veteranSpend: number; veteranLeads: number; veteranSubmissions: number; veteranWon: number; costPerVeteranWon: number | null; earnings?: number | null; earningsRoas?: number | null; vcnVeteranRevenue?: number; notEarning: number }[];
   };
   reps: CmoRepRow[];
+  /** The Veteran G.I. Bill semesters (decision #117): which one each figure family shows by default today, and each semester's counts in the range. */
+  semesters?: {
+    current: { submissions: string; outcomes: string; through: string | null; note: string };
+    rows: { key: string; label: string; submitted: number | null; accepted: number | null; won: number; applicationsOpen: boolean; window: string | null; defaultFor: "submissions" | "outcomes" | "both" | null }[];
+  };
   funnelDefinitions: Record<string, string>;
 }
 

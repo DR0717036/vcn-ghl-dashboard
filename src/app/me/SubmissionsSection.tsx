@@ -447,7 +447,9 @@ function BestMonthHero({ best }: { best: BestMonth | null }) {
 
 // ---- the section ----------------------------------------------------------------------------------------
 
-export default function SubmissionsSection({ d, rangeQuery, rangeLabel, semesterOptions, semesterHint }: { d: MySubmissions; rangeQuery: string; rangeLabel: string; semesterOptions: SemesterOption[]; semesterHint: string }) {
+export default function SubmissionsSection({ d, rangeQuery, rangeLabel, semesterOptions, semesterActive, semesterHint }: { d: MySubmissions; rangeQuery: string; rangeLabel: string; semesterOptions: SemesterOption[]; semesterActive?: string; semesterHint: string }) {
+  const v = d.veteran;
+  const mixed = v.semester.key !== v.outcomeSemester.key;
   const dl = d.army.deadline;
   const approvalSub = dl.rows.length === 0 ? <span className="kpi-muted">No leads awaiting approval right now</span> : <span className={dl.expired > 0 ? "delta-down" : dl.expiringSoon > 0 ? "me-warn-text" : "kpi-muted"}>{dl.expired > 0 ? `${n(dl.expired)} expired · ` : ""}{n(dl.expiringSoon)} expiring in the next 48 hours · {n(dl.rows.length)} in stage</span>;
   return (
@@ -465,13 +467,13 @@ export default function SubmissionsSection({ d, rangeQuery, rangeLabel, semester
         <WonKpi c={d.army.won} rangeQuery={rangeQuery} rangeLabel={rangeLabel} />
       </div>
       <div className="me-row-head">
-        <span className="me-row-label">Veteran G.I. Bill · {d.veteran.semester.label}</span>
-        <SemesterPicker options={semesterOptions} active={d.veteran.semester.key} hint={semesterHint} basePath="/me" anchor="me-submissions" />
+        <span className="me-row-label">Veteran G.I. Bill · {mixed ? `${v.semester.label} submissions · ${v.outcomeSemester.label} accepted / won` : v.semester.label}</span>
+        <SemesterPicker options={semesterOptions} active={semesterActive ?? v.semester.key} hint={semesterHint} basePath="/me" anchor="me-submissions" />
       </div>
       <div className="kpi-row cols-3">
         <MilestoneKpi c={d.veteran.submitted} rangeQuery={rangeQuery} rangeLabel={rangeLabel} />
         <MilestoneKpi c={d.veteran.accepted} rangeQuery={rangeQuery} rangeLabel={rangeLabel} />
-        <WonKpi c={d.veteran.won} rangeQuery={rangeQuery} rangeLabel={rangeLabel} semesterKey={d.veteran.semester.key} />
+        <WonKpi c={d.veteran.won} rangeQuery={rangeQuery} rangeLabel={rangeLabel} semesterKey={v.outcomeSemester.key} />
       </div>
       <details className="kpi-details me-sc-notes">
         <summary>How this is counted</summary>

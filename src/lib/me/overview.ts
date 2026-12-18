@@ -70,7 +70,8 @@ export interface Momentum {
 
 export interface RepBounties {
   weekly: (WeeklyBounty & { mine: Standing | null }) | null;
-  semester: (SemesterBounty & { mine: Standing | null; gap: number | null }) | null;
+  /** Every semester race (open first, then final), each with this rep's standing. */
+  semesters: (SemesterBounty & { mine: Standing | null; gap: number | null })[];
   notes: string[];
 }
 
@@ -203,10 +204,12 @@ export function computeRepOverview(rep: Rep, now: Date): RepOverview {
 
   // Bounties, with this rep's standing.
   const board = computeBountyBoard(now);
-  const semMine = board.semester ? standingOf(board.semester.standings, rep.userId) : null;
   const bounties: RepBounties = {
     weekly: board.weekly ? { ...board.weekly, mine: standingOf(board.weekly.standings, rep.userId) } : null,
-    semester: board.semester ? { ...board.semester, mine: semMine, gap: semMine && board.semester.leader ? Math.max(0, board.semester.leader.count - semMine.count) : null } : null,
+    semesters: board.semesters.map((s) => {
+      const mine = standingOf(s.standings, rep.userId);
+      return { ...s, mine, gap: mine && s.leader ? Math.max(0, s.leader.count - mine.count) : null };
+    }),
     notes: board.notes,
   };
 
@@ -223,7 +226,7 @@ export function computeRepOverview(rep: Rep, now: Date): RepOverview {
       `Momentum — this week's combined submissions (CA 101 + IAU App, every semester; Monday to now) against your own weekly goal; what the next counted submission (or won, on won-based plans) pays under your plan; the ladder is what this calendar month would pay at your quota and at the plan's threshold. The card switches to "Commission earned this month" once the month's estimate reaches ${usd(COMMISSION_CARD_THRESHOLD)}.`,
       "Army / Veteran tiles — your submissions this month by program (CA 101 submitted vs IAU App Submitted, every semester, with the semester split under the Veteran tile); click a tile for the list: contact, program and semester, submission time, the opportunity's stage now, the estimated commission the submission earns under your plan, and a link to the contact in GHL. Last submission — your most recent counted submission, by New York calendar day.",
       "Next milestone — your plan's threshold as a donut: the retro rate unlocks when the month's submissions reach the threshold (and then applies to every submission that month); tiered won plans pay the first-tier rate for the first wons of the month. Projected month-end and needed per working day are the My pace figures (your rate per working day carried to month end; the gap to quota over the working days left).",
-      "Bounties — your place among the reps on the team by combined submissions this calendar month (ties share a rank), compared with your place last month; then the weekly and semester bounties from config/bounties.json.",
+      "Bounties — your place among the reps on the team by combined submissions this calendar month (ties share a rank), compared with your place last month; then the weekly bounty and every semester race from config/bounties.json (a race whose last day has passed is final and keeps its winner).",
       ...board.notes,
     ],
   };

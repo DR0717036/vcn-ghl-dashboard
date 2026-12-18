@@ -12,7 +12,7 @@ import { getState, latestSyncRuns } from "@/lib/db";
 import { explainSyncSummary, runningTooLong } from "@/lib/syncStatus";
 import { fmtDateTime, fmtRange, isRangeKey, resolveRange, type RangeKey } from "@/lib/dates";
 import { chartSeries } from "@/lib/design";
-import { defaultSemester, mappingConfig, semesterFor, semesterQuery, semesters } from "@/lib/mapping-config";
+import { mappingConfig, semesterChoice, semesterDefaultsText, semesterPickerOptions, semesterQuery } from "@/lib/mapping-config";
 import { computePrimaryKpis, coverage, kpiNewLeads } from "@/lib/metrics";
 import { computeMilestoneByKey } from "@/lib/milestones";
 import { computeCommission } from "@/lib/commission";
@@ -76,9 +76,13 @@ export default async function ScorecardPage({ searchParams }: { searchParams: Pr
   const key: RangeKey = isRangeKey(rangeParam) ? rangeParam : "this_month";
   const from = first(sp.from);
   const to = first(sp.to);
-  // Veteran semester shown on the two Veteran cards, in Program Submissions, and on the Rep Performance IAU tiles (?semester=KEY; the config default, Spring Session 1, otherwise).
-  const semester = semesterFor(first(sp.semester));
   const now = new Date();
+  // Veteran semester shown on the Veteran cards, in Program Submissions, and on the Rep Performance IAU tiles: ?semester=KEY names one for every
+  // figure; otherwise each family's default from config/ghl-mapping.json (owner rule 2026-12-17: IAU App Submitted shows Spring Session 2,
+  // IAU App Accepted and Enrolled / Won show Spring Session 1 through Dec 31, 2026, then Spring Session 2).
+  const choice = semesterChoice(first(sp.semester), now);
+  const semester = choice.submissions;
+  const outcomes = choice.outcomes;
   const range = resolveRange(key, now, { from, to });
   // The New Leads card defaults to Today (brief 3.2) unless a range was chosen explicitly.
   const newLeadsRange = rangeParam ? range : resolveRange("today", now);
@@ -107,11 +111,11 @@ export default async function ScorecardPage({ searchParams }: { searchParams: Pr
   const leadsBySource = computeSourceReport(leads, "source");
   const leadsByCampaign = computeSourceReport(leads, "campaign");
   // KPI-row milestone cards, in the owner's order: CA 101, Supervisor Approval, Enrolled / Won Army; then IAU App Submitted,
-  // Accepted and Enrolled / Won for the selected semester (Spring Session 1 by default, FS2 via the dropdown). FS1 stays tracked in config
+  // Accepted and Enrolled / Won for the outcomes semester (the dropdown names one semester for all three). FS1 stays tracked in config
   // (kpiMilestones) as a historical group but has no card (round 3).
   const kpiMilestoneRows = [
     ["army_ca101", "army_supervisor_approval"],
-    [semester.submittedKey, semester.acceptedKey],
+    [semester.submittedKey, outcomes.acceptedKey],
   ];
   const kpiMilestoneKeys = kpiMilestoneRows.flat();
   const kpiMilestones = kpiMilestoneKeys
@@ -123,7 +127,7 @@ export default async function ScorecardPage({ searchParams }: { searchParams: Pr
     .filter((x): x is NonNullable<typeof x> => x !== null);
   const submissions = computeSubmissions(range, semester);
   // Enrolled / Won cards (owner request 2026-12-07): the Won Opportunities list (Became Won During Period) filtered to the Army CA pipeline and to the semester's Enrolled Won stage.
-  const wonCards = { army: computeWonCard(range, "army", null), veteran: computeWonCard(range, "veteran", semester) };
+  const wonCards = { army: computeWonCard(range, "army", null), veteran: computeWonCard(range, "veteran", outcomes) };
   const repCalls = computeRepCalls(range);
   const stale = computeStale(now);
   const responseTimes = computeResponseTimes(range);
@@ -169,7 +173,7 @@ export default async function ScorecardPage({ searchParams }: { searchParams: Pr
   const priorLabel = range.key === "this_week" || range.key === "last_week" ? "prior week" : "prior period";
   const alignedBy = calls.grouping === "hourly" ? "hour" : "day";
   // Names the selected range for drilldown requests (same keys the page itself reads).
-  const rangeQuery = new URLSearchParams({ range: key, ...(key === "custom" && from ? { from } : {}), ...(key === "custom" && to ? { to } : {}) }).toString() + semesterQuery(semester);
+  const rangeQuery = new URLSearchParams({ range: key, ...(key === "custom" && from ? { from } : {}), ...(key === "custom" && to ? { to } : {}) }).toString() + semesterQuery(choice);
   const repPerf = computeRepPerformance({ range, now, repCalls, repAppts, submissions, commission, responseTimes, leadsByUser, rangeQuery, rangeLabel: range.label });
   // Tracker vs dashboard (config/tracker-sheets.json): the last stored cross-check, current and previous month, whatever range is selected.
   const tracker = latestTrackerCheck();
@@ -180,21 +184,21 @@ export default async function ScorecardPage({ searchParams }: { searchParams: Pr
     army_ca101: "Army CA 101 Submissions",
     army_supervisor_approval: "Awaiting Supervisor Approval",
     [semester.submittedKey]: `${semester.short} Application Submissions`,
-    [semester.acceptedKey]: `${semester.short} Accepted`,
+    [outcomes.acceptedKey]: `${outcomes.short} Accepted`,
   };
   const milestoneSubtitle = (k: string, m: { reportingGroup: string; stageName: string }) =>
     k === "army_ca101"
       ? `Army CA · ${m.reportingGroup} · "${m.stageName}" · reached in period`
       : k === "army_supervisor_approval"
         ? `Army CA · ${m.reportingGroup} · awaiting approval · entered in period`
-        : k === semester.acceptedKey
-          ? `Veteran G.I. Bill · ${semester.label} (${m.reportingGroup}) · accepted in period`
+        : k === outcomes.acceptedKey
+          ? `Veteran G.I. Bill · ${outcomes.label} (${m.reportingGroup}) · accepted in period`
           : `Veteran G.I. Bill · ${semester.label} (${m.reportingGroup}) · "${m.stageName}" · reached in period`;
-  const semesterOptions = semesters().map((s) => ({ key: s.key, label: s.label, isDefault: Boolean(s.default) }));
+  const semesterOptions = semesterPickerOptions(choice);
   const semesterHint =
-    "Switches both Veteran G.I. Bill cards, the IAU column of Program Submissions, the IAU App tile on every Rep Performance card, and their drilldowns to the chosen semester; combined submissions always count every semester. " +
-    defaultSemester().label +
-    " is the default; the choice is kept in the page address, so a shared link opens on the same semester.";
+    "Switches the Veteran G.I. Bill cards (IAU App Submitted, Accepted, Enrolled / Won), the IAU column of Program Submissions, the IAU App tile on every Rep Performance card, and their drilldowns to the chosen semester; combined submissions always count every semester. " +
+    semesterDefaultsText(choice.defaults) +
+    " The choice is kept in the page address, so a shared link opens on the same semester.";
 
   return (
     <>
@@ -264,7 +268,7 @@ export default async function ScorecardPage({ searchParams }: { searchParams: Pr
                     subtitle={milestoneSubtitle(m.key, m)}
                     rangeQuery={rangeQuery}
                     rangeLabel={range.label}
-                    headRight={m.key === semester.submittedKey ? <SemesterPicker options={semesterOptions} active={semester.key} hint={semesterHint} /> : undefined}
+                    headRight={m.key === semester.submittedKey ? <SemesterPicker options={semesterOptions} active={choice.active} hint={semesterHint} /> : undefined}
                   />
                 ))}
               <WonKpiCard w={keys.includes("army_ca101") ? wonCards.army : wonCards.veteran} rangeQuery={rangeQuery} rangeLabel={range.label} />

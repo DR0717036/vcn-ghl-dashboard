@@ -15,7 +15,7 @@ import { computeRepCalls } from "@/lib/repCalls";
 import { computeRepPerformance, type RepPerformance, type RepScore } from "@/lib/repPerformance";
 import { computeSubmissions } from "@/lib/submissions";
 
-export function computeTeamLeaderboard(range: DateRange, now: Date, semester: Semester = defaultSemester()): RepPerformance {
+export function computeTeamLeaderboard(range: DateRange, now: Date, semester: Semester = defaultSemester("submissions", now)): RepPerformance {
   const repCalls = computeRepCalls(range);
   const repAppts = computeRepAppointments(range);
   const submissions = computeSubmissions(range, semester);

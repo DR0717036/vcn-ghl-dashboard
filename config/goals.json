@@ -42,6 +42,9 @@
     "wonEntireCrm",
     "vet_iau_app_submitted_ss1_2027",
     "vet_iau_app_accepted_ss1_2027",
-    "vet_enrolled_won_ss1_2027"
+    "vet_enrolled_won_ss1_2027",
+    "vet_iau_app_submitted_ss2_2027",
+    "vet_iau_app_accepted_ss2_2027",
+    "vet_enrolled_won_ss2_2027"
   ]
 }

@@ -315,7 +315,7 @@ function reachedStageIds(program: "army" | "veteran"): Set<string> {
   const ids = new Set<string>();
   for (const m of trackedMilestones()) if (m.program === program) ids.add(m.stageId);
   if (program === "veteran") {
-    for (const s of semesters()) ids.add(s.signedStageId);
+    for (const s of semesters()) if (s.signedStageId) ids.add(s.signedStageId);
     const pipe = mappingConfig.pipelines.find((p) => p.id === mappingConfig.programs.veteran.pipelineId);
     for (const s of pipe?.stages ?? []) if (/iau app(lication)? (submitted|accepted|signed)|enrolled/i.test(s.name)) ids.add(s.id);
   }
