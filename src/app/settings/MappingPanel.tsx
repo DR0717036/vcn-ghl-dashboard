@@ -1037,7 +1037,7 @@ export default async function MappingPanel() {
         </div>
         <h3>Claimed NGT Won stages</h3>
         <p className="note">
-          Stages named &quot;Claimed NGT Won &lt;semester&gt;&quot; hold Enrolled / Won contacts NGT has already paid for. A won recorded in one counts as Enrolled / Won for the semester the name says, on every card, list, bounty and report; a contact that became won in Enrolled Won and was then moved here counts once, at its first won. Matched by the name pattern, so a stage GHL adds later shows up after the next mapping refresh. Won still means opportunity status = won: an open opportunity in a Claimed stage is listed, never counted.
+          Stages named &quot;Claimed NGT Won &lt;semester&gt;&quot; hold Enrolled / Won contacts NGT has already paid for. A status-won contact sitting in one, or first marked won in one, counts as Enrolled / Won for the semester the name says, on every card, list, bounty and report; a contact that became won in Enrolled Won and was then moved here counts once, at its first won. Matched by the name pattern, so a stage GHL adds later shows up after the next mapping refresh. Won still means opportunity status = won: an open opportunity in a Claimed stage is listed, never counted.
         </p>
         <div className="scroll" data-claimed-stages={claimedStages.length}>
           <table>
@@ -1046,7 +1046,7 @@ export default async function MappingPanel() {
                 <th>Stage</th>
                 <th>Counts for</th>
                 <th>In stage now</th>
-                <th>First won in this stage</th>
+                <th>Counted here by this rule</th>
                 <th>Won in Enrolled Won, then moved here</th>
                 <th>Open here (not counted)</th>
               </tr>

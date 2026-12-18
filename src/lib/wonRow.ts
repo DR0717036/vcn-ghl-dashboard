@@ -17,7 +17,7 @@ import { getDb } from "@/lib/db";
 import { nyParts, type DateRange } from "@/lib/dates";
 import { contactUrl, type DrillResult, type DrillRow } from "@/lib/drilldown";
 import { leadsConfig } from "@/lib/leads";
-import { mappingConfig, claimedWonStageIdsFor, wonStageAliases } from "@/lib/mapping-config";
+import { mappingConfig, claimedWonStageIdsFor, claimedWonStages, groupWonStageIds, wonStageAliases } from "@/lib/mapping-config";
 import { classifyTags, coverage } from "@/lib/metrics";
 import { userNames } from "@/lib/milestones";
 
@@ -129,7 +129,7 @@ function campaignsOf(tags: string[]): string[] {
 export function wonOpps(mode: WonMode, range: DateRange): WonOpp[] {
   const { stages, pipelines } = stageIndex();
   const db = getDb();
-  type Row = { id: string; contact_id: string | null; name: string | null; cname: string | null; pipeline_id: string; stage_id: string; value: number | null; won_at: string | null; assigned_to: string | null; tags: string | null };
+  type Row = { id: string; contact_id: string | null; name: string | null; cname: string | null; pipeline_id: string; stage_id: string; value: number | null; won_at: string | null; assigned_to: string | null; tags: string | null; current_stage_id?: string | null; current_status?: string | null };
   const rows =
     mode === "current"
       ? (db
@@ -141,7 +141,7 @@ export function wonOpps(mode: WonMode, range: DateRange): WonOpp[] {
       : (db
           .prepare(
             `SELECT e.opportunity_id AS id, e.contact_id, o.name, c.name AS cname, e.pipeline_id, e.stage_id, e.value_at_event AS value, e.event_time AS won_at,
-                    e.assigned_to_at_event AS assigned_to, c.tags
+                    e.assigned_to_at_event AS assigned_to, c.tags, o.stage_id AS current_stage_id, o.status AS current_status
                FROM milestone_events e
                JOIN (SELECT opportunity_id, MIN(event_time) AS t FROM milestone_events WHERE kind = 'won' GROUP BY opportunity_id) f ON f.opportunity_id = e.opportunity_id AND f.t = e.event_time
                LEFT JOIN opportunities o ON o.id = e.opportunity_id LEFT JOIN contacts c ON c.id = e.contact_id
@@ -150,10 +150,19 @@ export function wonOpps(mode: WonMode, range: DateRange): WonOpp[] {
           .all(range.start.toISOString(), range.end.toISOString()) as unknown as Row[]);
   const seen = new Set<string>();
   const out: WonOpp[] = [];
+  const claimedById = new Map(claimedWonStages().map((c) => [c.stageId, c]));
   for (const r of rows) {
     if (seen.has(r.id)) continue;
     seen.add(r.id);
     const tags = parseTags(r.tags);
+    // Decision #118: a status-won opportunity sitting in a "Claimed NGT Won <semester>" stage is Enrolled / Won for that
+    // semester. Its first won keeps its own stage when that stage already belongs to the same semester (won in Enrolled
+    // Won, moved to Claimed later: counted once, under Enrolled Won); otherwise the won is attributed to the Claimed stage.
+    let stageId = r.stage_id;
+    if (mode === "period" && r.current_status === "won" && r.current_stage_id) {
+      const claimed = claimedById.get(r.current_stage_id);
+      if (claimed?.groupKey && !groupWonStageIds(claimed.groupKey).has(stageId)) stageId = claimed.stageId;
+    }
     out.push({
       id: r.id,
       contactId: r.contact_id,
@@ -161,8 +170,8 @@ export function wonOpps(mode: WonMode, range: DateRange): WonOpp[] {
       pipelineId: r.pipeline_id,
       pipelineName: pipelines.get(r.pipeline_id) ?? r.pipeline_id,
       programKind: programKindOf(r.pipeline_id),
-      stageId: r.stage_id,
-      stageName: stages.get(r.stage_id) ?? r.stage_id,
+      stageId,
+      stageName: stages.get(stageId) ?? stageId,
       value: r.value === null || r.value === undefined ? null : Number(r.value),
       wonAt: r.won_at,
       assignedTo: r.assigned_to,

@@ -349,7 +349,7 @@ describe("Claimed NGT Won stages: wons there are Enrolled / Won for the semester
     assert.ok(r?.claimed, "the report has no claimed block");
     const c = r.claimed;
     const lines = ["\n  Claimed NGT Won stages (all history)"];
-    for (const st of c.stages) lines.push(`  ${pad(st.stageName, 40)}for ${pad(st.semesterKey ?? st.groupKey ?? "—", 10)}in stage ${st.inStage} (won ${st.statusWon}, open ${st.open}) · first won here ${st.wonHere} · won in Enrolled Won then moved here ${st.wonThenMovedHere}${st.inSemesterList === null ? "" : ` · in the semester list ${st.inSemesterList}`}`);
+    for (const st of c.stages) lines.push(`  ${pad(st.stageName, 40)}for ${pad(st.semesterKey ?? st.groupKey ?? "—", 10)}in stage ${st.inStage} (won ${st.statusWon}, open ${st.open}) · counted here by the rule ${st.wonHere} · won in Enrolled Won then moved here ${st.wonThenMovedHere}${st.inSemesterList === null ? "" : ` · in the semester list ${st.inSemesterList}`}`);
     for (const sm of c.semesters) lines.push(`  ${pad(sm.label, 40)}all-time won ${sm.allTime} = Enrolled Won ${sm.inEnrolledWon} + Claimed ${sm.inClaimed}`);
     if (c.openInClaimed.length) lines.push(`  open in a Claimed stage (not counted): ${c.openInClaimed.map((o) => `${o.name ?? o.opportunityId} (${o.stageName})`).join("; ")}`);
     console.log(lines.join("\n"));

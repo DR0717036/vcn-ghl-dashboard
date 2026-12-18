@@ -2616,3 +2616,16 @@ the build brief. Newest at the bottom. Each entry has the date it was decided.
     Claimed stage are the ones listed under it, and open ones are never
     counted; part of allMatch. Tests: tests/semesters.test.mjs (token
     parsing, matching, counted-once model).
+    Addendum (live check, 2026-12-18): on the live cache bailey boyd and
+    ray ross were marked won on 2026-10-30 while sitting in the old
+    "Enrolled/ Won (FS1)" stage and moved to Claimed NGT Won FS2 afterwards
+    (the local cache had recorded the won in the Claimed stage itself), so
+    attribution by the stage at the first won left them out of FS2 live.
+    Rule completed: a status-won opportunity sitting in a Claimed stage
+    counts for that stage's semester; its first won keeps its own stage
+    only when that stage already belongs to the same semester (won in
+    Enrolled Won, moved to Claimed later — once, under Enrolled Won),
+    otherwise the won is attributed to the Claimed stage
+    (src/lib/wonRow.ts wonOpps, period mode; src/lib/mapping-config.ts
+    groupWonStageIds). The reconcile check flagged the gap before the rule
+    was completed (26 status-won in the stage, 24 in the FS2 list).

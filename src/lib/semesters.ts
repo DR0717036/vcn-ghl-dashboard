@@ -6,7 +6,7 @@
 
 import { getDb } from "@/lib/db";
 import { getEnv } from "@/lib/env";
-import { claimedWonStages, semesterOfMilestoneKey, semesters, trackedMilestones, type Semester } from "@/lib/mapping-config";
+import { claimedWonStages, groupWonStageIds, semesterOfMilestoneKey, semesters, trackedMilestones, type Semester } from "@/lib/mapping-config";
 import { decideExclusions, semesterOfContact, type Exclusion, type SemesterDecision, type SemesterMarker } from "@/lib/semesterRules";
 
 /** The contact's page in GHL (the same link the drilldowns open). */
@@ -183,9 +183,12 @@ export interface ClaimedStageSummary {
   statusWon: number;
   open: number;
   lost: number;
-  /** Opportunities whose FIRST won transition happened in this stage: the wons this rule adds to the semester's figures. */
+  /**
+   * The wons attributed to this stage by the rule: first won in this stage, or status-won and sitting here now with a
+   * first won recorded in a stage outside this semester's won stages. These are the wons the rule adds to the semester.
+   */
   wonHere: ClaimedWonRow[];
-  /** Opportunities now in the stage that first became won in another stage (Enrolled Won): already counted there, once. */
+  /** Opportunities now in the stage that first became won in one of the semester's own won stages (Enrolled Won): already counted there, once. */
   wonThenMovedHere: number;
   /** Open (not won) opportunities sitting in the stage: never counted as won — won means status = won. */
   openList: { opportunityId: string; contactId: string | null; name: string | null; ghlUrl: string | null; stageChangedAt: string | null; userId: string | null }[];
@@ -202,7 +205,14 @@ export function claimedStageSummary(): ClaimedStageSummary[] {
   return claimedWonStages().map((c) => {
     const statuses = db.prepare("SELECT status, COUNT(*) AS c FROM opportunities WHERE stage_id = ? AND missing_since IS NULL GROUP BY status").all(c.stageId) as { status: string; c: number }[];
     const count = (st: string) => statuses.find((x) => x.status === st)?.c ?? 0;
-    const wonHere = (db.prepare(`SELECT w.opportunity_id, w.contact_id, co.name, w.event_time, w.assigned_to_at_event FROM (${firstWon}) w LEFT JOIN contacts co ON co.id = w.contact_id WHERE w.stage_id = ? ORDER BY w.event_time ASC`).all(c.stageId) as { opportunity_id: string; contact_id: string | null; name: string | null; event_time: string; assigned_to_at_event: string | null }[]).map((r) => ({
+    const own = c.groupKey ? groupWonStageIds(c.groupKey) : new Set<string>([c.stageId]);
+    const ownButThis = [...own].filter((id) => id !== c.stageId);
+    const marks = ownButThis.map(() => "?").join(",");
+    // First won here, or sitting here (status won) with a first won outside the semester's own won stages.
+    const wonHere = (db.prepare(`SELECT w.opportunity_id, w.contact_id, co.name, w.event_time, w.assigned_to_at_event
+         FROM (${firstWon}) w LEFT JOIN contacts co ON co.id = w.contact_id LEFT JOIN opportunities o ON o.id = w.opportunity_id
+        WHERE w.stage_id = ? OR (o.stage_id = ? AND o.missing_since IS NULL AND o.status = 'won'${ownButThis.length ? ` AND w.stage_id NOT IN (${marks})` : ""})
+        ORDER BY w.event_time ASC`).all(c.stageId, c.stageId, ...ownButThis) as { opportunity_id: string; contact_id: string | null; name: string | null; event_time: string; assigned_to_at_event: string | null }[]).map((r) => ({
       opportunityId: r.opportunity_id,
       contactId: r.contact_id,
       name: r.name,
@@ -210,7 +220,9 @@ export function claimedStageSummary(): ClaimedStageSummary[] {
       wonAt: r.event_time,
       userId: r.assigned_to_at_event,
     }));
-    const moved = db.prepare(`SELECT COUNT(*) AS c FROM opportunities o JOIN (${firstWon}) w ON w.opportunity_id = o.id WHERE o.stage_id = ? AND o.missing_since IS NULL AND o.status = 'won' AND w.stage_id != ?`).get(c.stageId, c.stageId) as { c: number };
+    const moved = ownButThis.length
+      ? (db.prepare(`SELECT COUNT(*) AS c FROM opportunities o JOIN (${firstWon}) w ON w.opportunity_id = o.id WHERE o.stage_id = ? AND o.missing_since IS NULL AND o.status = 'won' AND w.stage_id IN (${marks})`).get(c.stageId, ...ownButThis) as { c: number })
+      : { c: 0 };
     const openList = (db.prepare("SELECT o.id, o.contact_id, co.name, o.last_stage_change_at, o.assigned_to FROM opportunities o LEFT JOIN contacts co ON co.id = o.contact_id WHERE o.stage_id = ? AND o.missing_since IS NULL AND o.status != 'won' AND o.status != 'lost' ORDER BY o.last_stage_change_at").all(c.stageId) as { id: string; contact_id: string | null; name: string | null; last_stage_change_at: string | null; assigned_to: string | null }[]).map((r) => ({
       opportunityId: r.id,
       contactId: r.contact_id,

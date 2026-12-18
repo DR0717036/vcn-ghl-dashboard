@@ -372,7 +372,7 @@ export interface SemesterCheck {
 
 /** The "Claimed NGT Won <semester>" rule (decision #118) over the whole history, independent of the range. */
 export interface ClaimedCheck {
-  stages: { stageId: string; stageName: string; semesterKey: string | null; groupKey: string | null; inStage: number; statusWon: number; open: number; wonHere: number; wonThenMovedHere: number; /** How many of the status-won opportunities in the stage the semester's all-time Enrolled / Won list holds (expected: every one, once). */ inSemesterList: number | null }[];
+  stages: { stageId: string; stageName: string; semesterKey: string | null; groupKey: string | null; inStage: number; statusWon: number; open: number; /** Attributed to the stage by the rule: first won here, or won elsewhere outside the semester and sitting here now. */ wonHere: number; wonThenMovedHere: number; /** How many of the status-won opportunities in the stage the semester's all-time Enrolled / Won list holds (expected: every one, once). */ inSemesterList: number | null }[];
   semesters: { key: string; label: string; allTime: number; inEnrolledWon: number; inClaimed: number }[];
   /** Opportunity ids that appear in more than one semester's Enrolled / Won list (expected none). */
   duplicates: string[];
@@ -622,7 +622,7 @@ function claimedCheck(now: Date): ClaimedCheck {
       inSemesterList = wonIds.filter((r) => listIds.has(r.id)).length;
       if (inSemesterList !== wonIds.length) diffs.push(`"${c.stageName}": ${wonIds.length} status-won in the stage · ${inSemesterList} in the ${owner.s.short} Enrolled / Won list (all time)`);
       const underStage = owner.list.filter((o) => o.stageId === c.stageId).length;
-      if (underStage !== c.wonHere.length) diffs.push(`"${c.stageName}": ${c.wonHere.length} first won in the stage · ${underStage} listed under it`);
+      if (underStage !== c.wonHere.length) diffs.push(`"${c.stageName}": ${c.wonHere.length} attributed to the stage · ${underStage} listed under it`);
       const openIds = new Set(c.openList.map((o) => o.opportunityId));
       const openCounted = owner.list.filter((o) => openIds.has(o.id)).length;
       if (openCounted > 0) diffs.push(`"${c.stageName}": ${openCounted} open opportunit${openCounted === 1 ? "y" : "ies"} counted as won`);

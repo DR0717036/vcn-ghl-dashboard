@@ -3,6 +3,7 @@
 // fiscal year, semester, pipeline, or stage changes.
 
 import raw from "../../config/ghl-mapping.json";
+import wonRaw from "../../config/won.json";
 import { addDays, fmtDay, parseNyDay } from "@/lib/dates";
 import { claimedWonToken, defaultsAt, matchClaimedToken, type SemesterDefaultsConfig } from "@/lib/semesterRules";
 
@@ -240,6 +241,24 @@ export function claimedWonStages(): ClaimedWonStage[] {
 /** The Claimed NGT Won stage ids that belong to a semester or reporting group key. */
 export function claimedWonStageIdsFor(key: string): string[] {
   return claimedWonStages().filter((c) => c.semesterKey === key || c.groupKey === key).map((c) => c.stageId);
+}
+
+/**
+ * Every won stage of a semester / reporting group: its Enrolled Won stage (the semester's won milestone, config/won.json
+ * close-rate groups and past semesters) plus its Claimed NGT Won stages. Used to decide whether a won first recorded
+ * in some stage already belongs to the group a Claimed stage names.
+ */
+export function groupWonStageIds(groupKey: string): Set<string> {
+  const ids = new Set<string>(claimedWonStageIdsFor(groupKey));
+  const sem = semesters().find((s) => s.key === groupKey);
+  if (sem) {
+    const m = trackedMilestones().find((x) => x.key === sem.wonKey);
+    if (m) ids.add(m.stageId);
+  }
+  const w = wonRaw as unknown as { closeRateGroups?: { key: string; wonStageIds: string[] }[]; pastSemesters?: { group: string; wonStageId: string }[] };
+  for (const g of w.closeRateGroups ?? []) if (g.key === groupKey) for (const id of g.wonStageIds) ids.add(id);
+  for (const p of w.pastSemesters ?? []) if (p.group === groupKey) ids.add(p.wonStageId);
+  return ids;
 }
 
 /**
