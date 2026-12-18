@@ -6,7 +6,7 @@
 
 import { getDb } from "@/lib/db";
 import { getEnv } from "@/lib/env";
-import { semesterOfMilestoneKey, semesters, trackedMilestones, type Semester } from "@/lib/mapping-config";
+import { claimedWonStages, semesterOfMilestoneKey, semesters, trackedMilestones, type Semester } from "@/lib/mapping-config";
 import { decideExclusions, semesterOfContact, type Exclusion, type SemesterDecision, type SemesterMarker } from "@/lib/semesterRules";
 
 /** The contact's page in GHL (the same link the drilldowns open). */
@@ -158,4 +158,67 @@ export function semesterConflicts(): SemesterConflictRow[] {
       return { contactId, who, name: contactId ? (names.get(contactId) ?? null) : null, ghlUrl: contactId ? ghlContactUrl(contactId) : null, markers: sorted, decision: semesterOfContact(sorted), excludedFrom: ex.get(who)?.excluded ?? [] };
     })
     .sort((a, b) => (b.decision.decidedBy?.at ?? "").localeCompare(a.decision.decidedBy?.at ?? ""));
+}
+
+/* ---- "Claimed NGT Won <semester>" stages (decision #118) -------------------------------------------------- */
+
+export interface ClaimedWonRow {
+  opportunityId: string;
+  contactId: string | null;
+  name: string | null;
+  ghlUrl: string | null;
+  wonAt: string;
+  userId: string | null;
+}
+
+export interface ClaimedStageSummary {
+  stageId: string;
+  stageName: string;
+  pipelineName: string;
+  token: string;
+  semesterKey: string | null;
+  groupKey: string | null;
+  /** Opportunities sitting in the stage now, by status. */
+  inStage: number;
+  statusWon: number;
+  open: number;
+  lost: number;
+  /** Opportunities whose FIRST won transition happened in this stage: the wons this rule adds to the semester's figures. */
+  wonHere: ClaimedWonRow[];
+  /** Opportunities now in the stage that first became won in another stage (Enrolled Won): already counted there, once. */
+  wonThenMovedHere: number;
+  /** Open (not won) opportunities sitting in the stage: never counted as won — won means status = won. */
+  openList: { opportunityId: string; contactId: string | null; name: string | null; ghlUrl: string | null; stageChangedAt: string | null; userId: string | null }[];
+}
+
+/** Every Claimed NGT Won stage with what sits in it and what it adds (Settings › Mapping, the reconcile check). */
+export function claimedStageSummary(): ClaimedStageSummary[] {
+  const db = getDb();
+  const firstWon = `SELECT e.opportunity_id, e.contact_id, e.stage_id, e.event_time, e.assigned_to_at_event
+                      FROM milestone_events e
+                      JOIN (SELECT opportunity_id, MIN(event_time) AS t FROM milestone_events WHERE kind = 'won' GROUP BY opportunity_id) f
+                        ON f.opportunity_id = e.opportunity_id AND f.t = e.event_time
+                     WHERE e.kind = 'won'`;
+  return claimedWonStages().map((c) => {
+    const statuses = db.prepare("SELECT status, COUNT(*) AS c FROM opportunities WHERE stage_id = ? AND missing_since IS NULL GROUP BY status").all(c.stageId) as { status: string; c: number }[];
+    const count = (st: string) => statuses.find((x) => x.status === st)?.c ?? 0;
+    const wonHere = (db.prepare(`SELECT w.opportunity_id, w.contact_id, co.name, w.event_time, w.assigned_to_at_event FROM (${firstWon}) w LEFT JOIN contacts co ON co.id = w.contact_id WHERE w.stage_id = ? ORDER BY w.event_time ASC`).all(c.stageId) as { opportunity_id: string; contact_id: string | null; name: string | null; event_time: string; assigned_to_at_event: string | null }[]).map((r) => ({
+      opportunityId: r.opportunity_id,
+      contactId: r.contact_id,
+      name: r.name,
+      ghlUrl: r.contact_id ? ghlContactUrl(r.contact_id) : null,
+      wonAt: r.event_time,
+      userId: r.assigned_to_at_event,
+    }));
+    const moved = db.prepare(`SELECT COUNT(*) AS c FROM opportunities o JOIN (${firstWon}) w ON w.opportunity_id = o.id WHERE o.stage_id = ? AND o.missing_since IS NULL AND o.status = 'won' AND w.stage_id != ?`).get(c.stageId, c.stageId) as { c: number };
+    const openList = (db.prepare("SELECT o.id, o.contact_id, co.name, o.last_stage_change_at, o.assigned_to FROM opportunities o LEFT JOIN contacts co ON co.id = o.contact_id WHERE o.stage_id = ? AND o.missing_since IS NULL AND o.status != 'won' AND o.status != 'lost' ORDER BY o.last_stage_change_at").all(c.stageId) as { id: string; contact_id: string | null; name: string | null; last_stage_change_at: string | null; assigned_to: string | null }[]).map((r) => ({
+      opportunityId: r.id,
+      contactId: r.contact_id,
+      name: r.name,
+      ghlUrl: r.contact_id ? ghlContactUrl(r.contact_id) : null,
+      stageChangedAt: r.last_stage_change_at,
+      userId: r.assigned_to,
+    }));
+    return { stageId: c.stageId, stageName: c.stageName, pipelineName: c.pipelineName, token: c.token, semesterKey: c.semesterKey, groupKey: c.groupKey, inStage: statuses.reduce((s, x) => s + x.c, 0), statusWon: count("won"), open: count("open"), lost: count("lost"), wonHere, wonThenMovedHere: moved.c, openList };
+  });
 }

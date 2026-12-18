@@ -467,7 +467,9 @@ export default function SubmissionsSection({ d, rangeQuery, rangeLabel, semester
         <WonKpi c={d.army.won} rangeQuery={rangeQuery} rangeLabel={rangeLabel} />
       </div>
       <div className="me-row-head">
-        <span className="me-row-label">Veteran G.I. Bill · {mixed ? `${v.semester.label} submissions · ${v.outcomeSemester.label} accepted / won` : v.semester.label}</span>
+        <span className="me-row-label" title={mixed ? `Current defaults: ${v.semester.label} for IAU App Submitted · ${v.outcomeSemester.label} for Accepted and Enrolled / Won` : v.semester.label}>
+          Veteran G.I. Bill · {mixed ? "Current" : v.semester.short}
+        </span>
         <SemesterPicker options={semesterOptions} active={semesterActive ?? v.semester.key} hint={semesterHint} basePath="/me" anchor="me-submissions" />
       </div>
       <div className="kpi-row cols-3">

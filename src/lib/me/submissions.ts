@@ -31,7 +31,7 @@ import { coverage } from "@/lib/metrics";
 import { firstEvents, userNames, type EventRow } from "@/lib/milestones";
 import type { Rep } from "@/lib/reps";
 import { computeSubmissions, iauKeys } from "@/lib/submissions";
-import { wonListFor } from "@/lib/wonCards";
+import { wonListFor, semesterWonStageIds, semesterWonStageNames } from "@/lib/wonCards";
 import { wonOpps, wonRow, type WonOpp } from "@/lib/wonRow";
 import { repRow, type RepDrillResult } from "./repSafe";
 import { bestMonthFor, goalPartFor, prevRangeOf, type BestMonth, type GoalPart } from "./shared";
@@ -324,8 +324,7 @@ function wonCard(rep: Rep, range: DateRange, program: "army" | "veteran", semest
   const commissionNote = commissionNoteFor(price.cur.plan, "won", pays, "wons");
   const cov = coverage();
   const prevPartial = cov.firstCoreSyncAt ? range.prevStart.toISOString() < cov.firstCoreSyncAt : true;
-  const wonStage = semester ? trackedMilestones().find((m) => m.key === semester.wonKey) : undefined;
-  const stageNames = semester ? [wonStage?.stageName ?? semester.wonKey] : [...new Set(list.map((o) => o.stageName))];
+  const stageNames = semester ? semesterWonStageNames(semester) : [...new Set(list.map((o) => o.stageName))];
   const programLabel = program === "army" ? "Army CA" : "Veteran G.I. Bill";
   return {
     key: `won-${program}${semester ? `-${semester.key}` : ""}`,
@@ -409,7 +408,7 @@ export function computeMySubmissions(rep: Rep, range: DateRange, semester: Semes
   // The range's est. commission: the SAME call behind the admin table's "Est. commission (selected range)" column.
   const rangeCommission = computeCommission(range, now).reps[rep.userId]?.commission ?? null;
   // Paid wons that no card below shows: Veteran-pipeline wons outside every semester's Enrolled Won stage (stages added in GHL after the mapping, for example).
-  const semesterWonStages = new Set(semesters().map((s) => trackedMilestones().find((m) => m.key === s.wonKey)?.stageId).filter((x): x is string => Boolean(x)));
+  const semesterWonStages = new Set(semesters().flatMap((s) => semesterWonStageIds(s)));
   const otherWonList = wonOpps("period", range).filter((o) => o.assignedTo === rep.userId && o.programKind === "veteran" && !semesterWonStages.has(o.stageId));
   const otherWon = {
     count: otherWonList.length,

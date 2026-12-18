@@ -18,7 +18,7 @@ import { activeReps, type Rep } from "@/lib/reps";
 import { bountyWindow } from "@/lib/semesterRules";
 import { submissionEvents, submissionLedger } from "@/lib/submissions";
 import { HISTORY_START } from "@/lib/sync/core";
-import { semesterWonStage } from "@/lib/wonCards";
+import { semesterWonStageIds } from "@/lib/wonCards";
 import { wonOpps } from "@/lib/wonRow";
 
 const FILE = path.join(process.cwd(), "config", "bounties.json");
@@ -307,12 +307,12 @@ export function computeSemesterBounty(cfg: SemesterBountyConfig, now: Date): Sem
   const win = bountyWindow(cfg.from, cfg.to, now, HISTORY_START, parseNyDay, nyDayEnd);
   let events: { userId: string | null; time: string }[] = [];
   if (cfg.counts === "won") {
-    const stage = semesterWonStage(sem);
-    if (!stage) return null;
-    // Wons in the semester's Enrolled Won stage (the same list as the Enrolled / Won · <semester> card), credited to the owner at the won event.
+    const stageIds = new Set(semesterWonStageIds(sem));
+    if (stageIds.size === 0) return null;
+    // Wons in the semester's Enrolled Won or Claimed NGT Won stages (the same list as the Enrolled / Won · <semester> card), credited to the owner at the won event.
     const range = resolveRange("custom", now, { from: cfg.from ?? HISTORY_START.slice(0, 10), to: cfg.to ?? nyDayKey(now) });
     events = wonOpps("period", range)
-      .filter((o) => o.programKind === "veteran" && o.stageId === stage.stageId && o.wonAt !== null && o.wonAt >= win.start && o.wonAt < win.end)
+      .filter((o) => o.programKind === "veteran" && stageIds.has(o.stageId) && o.wonAt !== null && o.wonAt >= win.start && o.wonAt < win.end)
       .map((o) => ({ userId: o.assignedTo, time: o.wonAt as string }));
   } else {
     const m = trackedMilestones().find((x) => x.key === sem.submittedKey);

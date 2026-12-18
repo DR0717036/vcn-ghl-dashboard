@@ -10,10 +10,12 @@
 
 import { computeBountyBoard, standingOf } from "@/lib/bounties";
 import { computeCommission } from "@/lib/commission";
+import { getDb } from "@/lib/db";
 import { resolveRange, type RangeKey } from "@/lib/dates";
 import { semesterChoice, semesters } from "@/lib/mapping-config";
 import { computeMilestoneByKey } from "@/lib/milestones";
-import { semesterExclusions } from "@/lib/semesters";
+import { claimedStageSummary, semesterExclusions } from "@/lib/semesters";
+import { semesterWonStageIds, wonListFor } from "@/lib/wonCards";
 import { submissionLedger } from "@/lib/submissions";
 import { computeRepOverview } from "@/lib/me/overview";
 import { computeRepPace } from "@/lib/me/pace";
@@ -368,12 +370,24 @@ export interface SemesterCheck {
   diffs: string[];
 }
 
+/** The "Claimed NGT Won <semester>" rule (decision #118) over the whole history, independent of the range. */
+export interface ClaimedCheck {
+  stages: { stageId: string; stageName: string; semesterKey: string | null; groupKey: string | null; inStage: number; statusWon: number; open: number; wonHere: number; wonThenMovedHere: number; /** How many of the status-won opportunities in the stage the semester's all-time Enrolled / Won list holds (expected: every one, once). */ inSemesterList: number | null }[];
+  semesters: { key: string; label: string; allTime: number; inEnrolledWon: number; inClaimed: number }[];
+  /** Opportunity ids that appear in more than one semester's Enrolled / Won list (expected none). */
+  duplicates: string[];
+  /** Open opportunities sitting in a Claimed stage: not won, so not counted; listed for the owner. */
+  openInClaimed: { name: string | null; stageName: string; opportunityId: string }[];
+  diffs: string[];
+}
+
 export interface ReconcileReport {
   range: ReconcileRange;
   label: string;
   /** Last successful core sync (ISO), so a report can be tied to the data it saw. */
   asOf: string | null;
   rows: ReconcileRow[];
+  claimed: ClaimedCheck;
   /** The semester defaults in force at the time of the report (config/ghl-mapping.json semesters.defaults). */
   semesterDefaults: { submissions: string; outcomes: string; through: string | null; mixed: boolean };
   /** One check per configured semester: admin table = rep page = ledger for its submissions, admin card = rep page for its accepted. */
@@ -565,6 +579,7 @@ export function reconcile(key: ReconcileRange, now: Date = new Date()): Reconcil
   const teamPace = isMonth || isWeek ? teamPaceCheck(key, now, commission, subs.value, subs.rows, roster) : null;
   const marketing = marketingCheck(range, subs.value, now);
   const semesterChecks = semesterCheck(range, roster, choice);
+  const claimed = claimedCheck(now);
   void NO_GROUP;
   const semesterDefaults = { submissions: choice.defaults.submissions.key, outcomes: choice.defaults.outcomes.key, through: choice.defaults.through, mixed: choice.defaults.mixed };
   return {
@@ -572,13 +587,51 @@ export function reconcile(key: ReconcileRange, now: Date = new Date()): Reconcil
     label: range.label,
     asOf: coverage().lastCoreSyncOkAt ?? null,
     rows,
+    claimed,
     semesterDefaults,
     semesters: semesterChecks,
     won,
     teamPace,
     marketing,
-    allMatch: rows.every((r) => r.diffs.length === 0) && won.every((w) => w.diffs.length === 0) && (teamPace?.diffs.length ?? 0) === 0 && marketing.diffs.length === 0 && semesterChecks.every((c) => c.diffs.length === 0),
+    allMatch: rows.every((r) => r.diffs.length === 0) && won.every((w) => w.diffs.length === 0) && (teamPace?.diffs.length ?? 0) === 0 && marketing.diffs.length === 0 && semesterChecks.every((c) => c.diffs.length === 0) && claimed.diffs.length === 0,
   };
+}
+
+/**
+ * Decision #118: a won recorded in a "Claimed NGT Won <semester>" stage is Enrolled / Won for that semester; a contact
+ * won in Enrolled Won and then moved to Claimed counts once. Checked over the whole history: every status-won
+ * opportunity in a Claimed stage with a configured semester sits in that semester's all-time Enrolled / Won list exactly
+ * once, no opportunity is in two semesters' lists, the wons first recorded in a Claimed stage are the ones the list
+ * holds under that stage, and open opportunities in a Claimed stage are never counted.
+ */
+function claimedCheck(now: Date): ClaimedCheck {
+  const all = resolveRange("custom", now, { from: "2026-01-01", to: nyDayKey(now) });
+  const diffs: string[] = [];
+  const lists = semesters().map((s) => ({ s, list: wonListFor(all, "veteran", s), primary: semesterWonStageIds(s)[0] }));
+  const seen = new Map<string, string[]>();
+  for (const { s, list } of lists) for (const o of list) seen.set(o.id, [...(seen.get(o.id) ?? []), s.key]);
+  const duplicates = [...seen.entries()].filter(([, ks]) => ks.length > 1).map(([id, ks]) => `${id} (${ks.join(", ")})`);
+  if (duplicates.length > 0) diffs.push(`${duplicates.length} won opportunit${duplicates.length === 1 ? "y is" : "ies are"} in two semesters' Enrolled / Won lists: ${duplicates.slice(0, 5).join("; ")}`);
+  const summary = claimedStageSummary();
+  const stages = summary.map((c) => {
+    const owner = c.semesterKey ? lists.find((l) => l.s.key === c.semesterKey) : undefined;
+    let inSemesterList: number | null = null;
+    if (owner) {
+      const listIds = new Set(owner.list.map((o) => o.id));
+      const wonIds = getDb().prepare("SELECT id FROM opportunities WHERE stage_id = ? AND missing_since IS NULL AND status = 'won'").all(c.stageId) as { id: string }[];
+      inSemesterList = wonIds.filter((r) => listIds.has(r.id)).length;
+      if (inSemesterList !== wonIds.length) diffs.push(`"${c.stageName}": ${wonIds.length} status-won in the stage · ${inSemesterList} in the ${owner.s.short} Enrolled / Won list (all time)`);
+      const underStage = owner.list.filter((o) => o.stageId === c.stageId).length;
+      if (underStage !== c.wonHere.length) diffs.push(`"${c.stageName}": ${c.wonHere.length} first won in the stage · ${underStage} listed under it`);
+      const openIds = new Set(c.openList.map((o) => o.opportunityId));
+      const openCounted = owner.list.filter((o) => openIds.has(o.id)).length;
+      if (openCounted > 0) diffs.push(`"${c.stageName}": ${openCounted} open opportunit${openCounted === 1 ? "y" : "ies"} counted as won`);
+    }
+    return { stageId: c.stageId, stageName: c.stageName, semesterKey: c.semesterKey, groupKey: c.groupKey, inStage: c.inStage, statusWon: c.statusWon, open: c.open, wonHere: c.wonHere.length, wonThenMovedHere: c.wonThenMovedHere, inSemesterList };
+  });
+  const semesterRows = lists.map(({ s, list, primary }) => ({ key: s.key, label: s.label, allTime: list.length, inEnrolledWon: list.filter((o) => o.stageId === primary).length, inClaimed: list.filter((o) => o.stageId !== primary).length }));
+  const openInClaimed = summary.flatMap((c) => c.openList.map((o) => ({ name: o.name, stageName: c.stageName, opportunityId: o.opportunityId })));
+  return { stages, semesters: semesterRows, duplicates, openInClaimed, diffs };
 }
 
 /**

@@ -2543,3 +2543,76 @@ the build brief. Newest at the bottom. Each entry has the date it was decided.
     Counts today: SS2 submitted 3, accepted 0, won 0; SS1 submitted drops
     111 → 110 contacts since tracking began because the both-markers
     contact now counts for SS2.
+
+118. **Claimed NGT Won stages count as Enrolled / Won; the SS2 bounty counts
+    submissions; compact semester control (2026-12-17, owner request).**
+    GHL read-only throughout.
+    Claimed stages (src/lib/semesterRules.ts claimedWonToken /
+    matchClaimedToken, pure; src/lib/mapping-config.ts claimedWonStages /
+    claimedWonStageIdsFor / wonStageAliases): every stage in a program
+    pipeline whose name matches "Claimed NGT Won <semester>" (case, brackets
+    and dashes ignored; generic, so a stage GHL adds later is picked up at
+    the next mapping refresh) is an alias of the Enrolled Won stage of the
+    semester its text names — by semester label, key or short name
+    (semesters.list), else by reporting-group key or label (FS1, a
+    historical group with no semester card). Unmatched text is shown as a
+    warning on Settings › Mapping and counts for nothing beyond the
+    program. Found today: "Claimed NGT Won (Spring Session 1)" → SS1-2027
+    (0 opportunities), "Claimed NGT Won FS2" → FS2 (26, all won), "Claimed
+    NGT Won FS1" → FS1 (33: 32 won, 1 open).
+    Rule applied everywhere a semester's won stage was matched: the Enrolled
+    / Won cards and their drilldowns (src/lib/wonCards.ts
+    semesterWonStageIds / semesterWonStageNames, which=stage drilldown takes
+    a comma-separated id list), the Won section's current programs, past
+    semesters, close-rate groups and the "programs" / "past" / "stage"
+    drilldowns (src/lib/wonRow.ts programStageIds / pastStageIds, wonConfig
+    extends each group's wonStageIds), the rep page's Enrolled / Won card
+    and its "other wons" list (src/lib/me/submissions.ts), semester bounty
+    races that count wons (src/lib/bounties.ts), emails and the CMO context
+    (they read wonListFor). Won still means opportunity status = won, once
+    per opportunity id at its FIRST won transition: a contact won in
+    Enrolled Won and then moved to Claimed counts once, under Enrolled Won;
+    a contact first marked won while already in Claimed counts once, under
+    the Claimed stage, for that semester. An open opportunity in a Claimed
+    stage is never counted (brief: a stage named Won is never enough) and
+    is listed on Settings › Mapping and in the reconcile report.
+    Effect on the data (all history): FS2 +2 wons (bailey boyd and ray
+    ross, both won 2026-10-30 while already in Claimed NGT Won FS2, owner
+    Johnny M) — FS2 all-time Enrolled / Won 44 → 46; FS1 +1 (ryan sheffer,
+    won 2026-10-29 in Claimed NGT Won FS1, owner Johnny M) in the Won
+    section's FS1 row and close rate (FS1 has no semester card); SS1 / SS2
+    unchanged (the SS1 Claimed stage is empty). 24 FS2 and 31 FS1 contacts
+    were won in Enrolled Won first and sit in Claimed now: counted once, as
+    before. Not counted: bryan celis, open in Claimed NGT Won FS1 since
+    2026-03-16. Commission, invoices and payroll are unchanged: commission
+    counts status-won opportunities in the program pipeline whatever the
+    stage (src/lib/commission.ts wonEventsBetween), so the three were
+    already paid lines; no figure moved, verified by the reconcile
+    commission checks.
+    Bounty: config/bounties.json SS2 race counts "submitted" (IAU App
+    Submissions, like SS1), title and comment updated; the won-counting
+    code path stays alias-aware for a future race.
+    Compact semester control (src/app/SemesterPicker.tsx, src/styles/
+    base.css .sem-pick*): a fixed-width (96px) button showing only the short
+    label — "Current", "SS2 '27", "SS1 '27", "FS2 '26" (FS2's short gained
+    its year in config/ghl-mapping.json and config/won.json) — with the full
+    explanation as the tooltip ("Current: SS2 '27 for submissions · SS1 '27
+    for accepted / won through Dec 31, 2026") and a menu whose options carry
+    the short label, the full name and a description line (what it is the
+    default for, the application window); never inline, so the card title
+    row no longer stretches. SemesterOption gained short + description
+    (semesterPickerOptions). The rep row reads "Veteran G.I. Bill · Current"
+    (or the chosen short) with the full text as its tooltip. Card subtitles
+    already truncate with an ellipsis and show the full text on hover
+    (.kpi-sub, title attribute).
+    Settings › Mapping: "Claimed NGT Won stages" table (stage with the
+    live-name check, what it counts for, in stage now by status, first won
+    in this stage with the contacts, won in Enrolled Won then moved here,
+    open here with the contacts), src/lib/semesters.ts claimedStageSummary.
+    Reconcile (src/lib/reconcile.ts claimedCheck, tests/reconcile.test.mjs):
+    over all history, every status-won opportunity in a Claimed stage with a
+    semester sits in that semester's Enrolled / Won list exactly once, no
+    opportunity is in two semesters' lists, the wons first recorded in a
+    Claimed stage are the ones listed under it, and open ones are never
+    counted; part of allMatch. Tests: tests/semesters.test.mjs (token
+    parsing, matching, counted-once model).

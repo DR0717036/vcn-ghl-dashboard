@@ -21,8 +21,8 @@
       "enabled": true,
       "amount": 1500,
       "semester": "SS2-2027",
-      "counts": "won",
-      "title": "most IAU enrollments for Spring Session 2",
+      "counts": "submitted",
+      "title": "most IAU App Submissions for Spring Session 2",
       "from": "2026-12-14"
     }
   ]

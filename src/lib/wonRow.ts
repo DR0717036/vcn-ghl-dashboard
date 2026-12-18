@@ -17,7 +17,7 @@ import { getDb } from "@/lib/db";
 import { nyParts, type DateRange } from "@/lib/dates";
 import { contactUrl, type DrillResult, type DrillRow } from "@/lib/drilldown";
 import { leadsConfig } from "@/lib/leads";
-import { mappingConfig } from "@/lib/mapping-config";
+import { mappingConfig, claimedWonStageIdsFor, wonStageAliases } from "@/lib/mapping-config";
 import { classifyTags, coverage } from "@/lib/metrics";
 import { userNames } from "@/lib/milestones";
 
@@ -32,7 +32,18 @@ export interface WonConfig {
 
 export function wonConfig(): WonConfig {
   const c = raw as unknown as WonConfig;
-  return { ...c, monthsOfHistory: typeof c.monthsOfHistory === "number" && c.monthsOfHistory > 0 ? Math.round(c.monthsOfHistory) : 12 };
+  // Decision #118: a group's won stages include its "Claimed NGT Won <semester>" stages.
+  const closeRateGroups = c.closeRateGroups.map((g) => ({ ...g, wonStageIds: [...new Set([...g.wonStageIds, ...claimedWonStageIdsFor(g.key)])] }));
+  return { ...c, closeRateGroups, monthsOfHistory: typeof c.monthsOfHistory === "number" && c.monthsOfHistory > 0 ? Math.round(c.monthsOfHistory) : 12 };
+}
+
+/** The stage ids a current program's won may sit in: its stage plus the Claimed NGT Won stages of its semester (decision #118). */
+function programStageIds(p: { stageId: string }): Set<string> {
+  return new Set(wonStageAliases(p.stageId));
+}
+/** The stage ids of a past semester's wons: its won stage plus its group's Claimed NGT Won stages. */
+function pastStageIds(s: { wonStageId: string; group: string }): Set<string> {
+  return new Set(wonStageAliases(s.wonStageId, s.group));
 }
 
 export type WonMode = "current" | "period";
@@ -255,11 +266,12 @@ export function computeCurrentPrograms(opps: WonOpp[], mode: WonMode): CurrentPr
   const cfg = wonConfig();
   const db = getDb();
   const stages: ProgramStage[] = cfg.currentPrograms.map((p) => {
-    const list = opps.filter((o) => o.stageId === p.stageId);
-    const disc = db.prepare(`SELECT status, COUNT(*) AS c FROM opportunities WHERE stage_id = ? AND missing_since IS NULL AND status != 'won' GROUP BY status`).all(p.stageId) as unknown as { status: string; c: number }[];
+    const pids = programStageIds(p);
+    const list = opps.filter((o) => pids.has(o.stageId));
+    const disc = db.prepare(`SELECT status, COUNT(*) AS c FROM opportunities WHERE stage_id IN (${[...pids].map(() => "?").join(",")}) AND missing_since IS NULL AND status != 'won' GROUP BY status`).all(...pids) as unknown as { status: string; c: number }[];
     return { key: p.key, label: p.label, short: p.short, program: p.program, stageId: p.stageId, totals: totalsOf(list), discrepancies: disc.map((d) => ({ status: d.status, count: d.c })) };
   });
-  const liveIds = new Set(cfg.currentPrograms.map((p) => p.stageId));
+  const liveIds = new Set(cfg.currentPrograms.flatMap((p) => [...programStageIds(p)]));
   const other = new Map<string, { pipelineName: string; stageName: string; stageId: string; count: number; value: number }>();
   for (const o of opps) {
     if (liveIds.has(o.stageId) || (o.programKind !== "army" && o.programKind !== "veteran")) continue;
@@ -339,7 +351,7 @@ export function computePastSemesters(opps: WonOpp[], mode: WonMode): PastSemeste
     short: s.short,
     group: s.group,
     stageId: s.wonStageId,
-    totals: totalsOf(opps.filter((o) => o.stageId === s.wonStageId)),
+    totals: totalsOf(opps.filter((o) => pastStageIds(s).has(o.stageId))),
     reached: reachedBy.get(s.group) ?? 0,
     reachedShared: (groupsSeen.get(s.group) ?? 0) > 1,
     applicationStageName: cfg.closeRateGroups.find((g) => g.key === s.group)?.applicationStageName ?? s.group,
@@ -354,7 +366,7 @@ export function computePastSemesters(opps: WonOpp[], mode: WonMode): PastSemeste
     r.rankCount = byCount.indexOf(r) + 1;
     r.best = r.rankValue === 1 && r.totals.value > 0;
   }
-  const pastIds = new Set(cfg.pastSemesters.map((s) => s.wonStageId));
+  const pastIds = new Set(cfg.pastSemesters.flatMap((s) => [...pastStageIds(s)]));
   const current = cfg.currentPrograms.filter((p) => p.program === "veteran");
   const groupsCounted = [...new Set(cfg.pastSemesters.map((s) => s.group))];
   return {
@@ -362,7 +374,7 @@ export function computePastSemesters(opps: WonOpp[], mode: WonMode): PastSemeste
     rows,
     total: totalsOf(opps.filter((o) => pastIds.has(o.stageId))),
     reachedTotal: groupsCounted.reduce((s, g) => s + (reachedBy.get(g) ?? 0), 0),
-    current: current.map((p) => ({ key: p.key, label: p.label, short: p.short, totals: totalsOf(opps.filter((o) => o.stageId === p.stageId)) })),
+    current: current.map((p) => ({ key: p.key, label: p.label, short: p.short, totals: totalsOf(opps.filter((o) => programStageIds(p).has(o.stageId))) })),
     notes: [
       `Past semesters — won opportunities sitting in ${cfg.pastSemesters.map((s) => `"${s.label}"`).join(", ")} (${mode === "current" ? "current stage" : "stage at the won event"}); won = status won.`,
       "Reached application stage — distinct contacts whose opportunity currently sits in that semester's application, accepted, signed, or enrolled/won stage, or was marked lost while in one of them. GHL keeps no stage history for these semesters, so this assumes the pipeline path (an enrolled contact must have applied) and is a snapshot, not an event count.",
@@ -676,14 +688,17 @@ export function wonDrilldown(which: string, arg: string, mode: WonMode, range: D
     list = opps.filter((o) => o.programKind === arg);
     title = `Enrolled / Won · ${arg === "army" ? "Army CA" : arg === "veteran" ? "Veteran G.I. Bill" : arg} · ${MODE_LABEL[mode]}`;
   } else if (which === "stage") {
-    list = opps.filter((o) => o.stageId === arg);
-    title = `${list[0]?.stageName ?? stageIndex().stages.get(arg) ?? arg} · won`;
+    // One stage id, or a comma-separated list: a semester's Enrolled Won stage with its Claimed NGT Won stages (decision #118).
+    const ids = arg.split(",").filter(Boolean);
+    const idSet = new Set(ids);
+    list = opps.filter((o) => idSet.has(o.stageId));
+    title = `${stageIndex().stages.get(ids[0]) ?? list[0]?.stageName ?? arg}${ids.length > 1 ? " (incl. Claimed NGT Won)" : ""} · won`;
   } else if (which === "programs") {
-    const ids = new Set(cfg.currentPrograms.map((p) => p.stageId));
+    const ids = new Set(cfg.currentPrograms.flatMap((p) => [...programStageIds(p)]));
     list = opps.filter((o) => ids.has(o.stageId));
     title = "Current programs · won";
   } else if (which === "past") {
-    const ids = new Set(cfg.pastSemesters.map((p) => p.wonStageId));
+    const ids = new Set(cfg.pastSemesters.flatMap((p) => [...pastStageIds(p)]));
     list = opps.filter((o) => ids.has(o.stageId));
     title = "Past semesters · won";
   } else if (which === "user") {
@@ -695,10 +710,10 @@ export function wonDrilldown(which: string, arg: string, mode: WonMode, range: D
   } else return null;
   const segs = (o: WonOpp) => [
     o.programKind,
-    ...(cfg.currentPrograms.some((p) => p.stageId === o.stageId) ? ["programs"] : []),
+    ...(cfg.currentPrograms.some((p) => programStageIds(p).has(o.stageId)) ? ["programs"] : []),
     // one segment per live won stage, so the Current Programs drilldown can filter by semester
-    ...cfg.currentPrograms.filter((p) => p.stageId === o.stageId).map((p) => `stage:${p.key}`),
-    ...(cfg.pastSemesters.some((p) => p.wonStageId === o.stageId) ? ["past"] : []),
+    ...cfg.currentPrograms.filter((p) => programStageIds(p).has(o.stageId)).map((p) => `stage:${p.key}`),
+    ...(cfg.pastSemesters.some((p) => pastStageIds(p).has(o.stageId)) ? ["past"] : []),
   ];
   const rows = list.map((o) => wonRow(o, names, segs(o)));
   return { ok: true, title, rows, count: rows.length, detailsNote: null, fetchedAt: new Date().toISOString() };

@@ -4,7 +4,7 @@
 
 import raw from "../../config/ghl-mapping.json";
 import { addDays, fmtDay, parseNyDay } from "@/lib/dates";
-import { defaultsAt, type SemesterDefaultsConfig } from "@/lib/semesterRules";
+import { claimedWonToken, defaultsAt, matchClaimedToken, type SemesterDefaultsConfig } from "@/lib/semesterRules";
 
 export type ProgramKey = "army" | "veteran";
 
@@ -197,19 +197,85 @@ export function semesterQuery(s: Semester | SemesterChoice): string {
   return s.key === semesterDefaults().submissions.key ? "" : `&semester=${encodeURIComponent(s.key)}`;
 }
 
+/**
+ * A "Claimed NGT Won <semester>" stage (decision #118): an Enrolled / Won contact NGT has already paid for. Any won
+ * recorded in one of these stages counts as Enrolled / Won for the semester the stage names, everywhere a semester's
+ * Enrolled Won stage counts. Read from the pipelines dump in config/ghl-mapping.json, program pipelines only, by the
+ * generic name pattern, so a stage GHL adds later is picked up at the next mapping refresh.
+ */
+export interface ClaimedWonStage {
+  stageId: string;
+  stageName: string;
+  pipelineId: string;
+  pipelineName: string;
+  /** The semester text in the stage name, e.g. "Spring Session 1" or "FS2". */
+  token: string;
+  /** The configured semester (semesters.list) the token names, when it is one. */
+  semesterKey: string | null;
+  /** The reporting group the token names (the semester's key, or a historical group such as FS1); null when nothing matches. */
+  groupKey: string | null;
+}
+
+let claimedCache: ClaimedWonStage[] | null = null;
+export function claimedWonStages(): ClaimedWonStage[] {
+  if (claimedCache) return claimedCache;
+  const programPipelines = new Set([mappingConfig.programs.army.pipelineId, mappingConfig.programs.veteran.pipelineId]);
+  const semCands = semesters().map((s) => ({ key: s.key, aliases: [s.key, s.label, s.short, s.short.replace(/\s*'\d\d$/, "")] }));
+  const groupCands = Object.entries(mappingConfig.reportingGroups).map(([key, g]) => ({ key, aliases: [key, g.label, g.label.replace(/\s*\(.*\)\s*$/, "")] }));
+  const out: ClaimedWonStage[] = [];
+  for (const p of mappingConfig.pipelines) {
+    if (!programPipelines.has(p.id)) continue;
+    for (const s of p.stages) {
+      const token = claimedWonToken(s.name);
+      if (token === null) continue;
+      const semesterKey = matchClaimedToken(token, semCands);
+      const groupKey = semesterKey ?? matchClaimedToken(token, groupCands);
+      out.push({ stageId: s.id, stageName: s.name, pipelineId: p.id, pipelineName: p.name, token, semesterKey, groupKey });
+    }
+  }
+  claimedCache = out;
+  return out;
+}
+
+/** The Claimed NGT Won stage ids that belong to a semester or reporting group key. */
+export function claimedWonStageIdsFor(key: string): string[] {
+  return claimedWonStages().filter((c) => c.semesterKey === key || c.groupKey === key).map((c) => c.stageId);
+}
+
+/**
+ * Every stage id a won of one semester / group may have been recorded in: its Enrolled Won stage first, then its
+ * Claimed NGT Won stages. The group is the milestone's reporting group when not given.
+ */
+export function wonStageAliases(primaryStageId: string, groupKey?: string | null): string[] {
+  const g = groupKey ?? trackedMilestones().find((m) => m.stageId === primaryStageId)?.reportingGroup ?? null;
+  return [...new Set([primaryStageId, ...(g ? claimedWonStageIdsFor(g) : [])])];
+}
+
 export interface SemesterOption {
   key: string;
+  /** Full name, e.g. "Spring Session 2" (the tooltip and the menu's description line). */
   label: string;
+  /** What the control shows: "Current", "SS2 '27", "FS2 '26". */
+  short: string;
+  /** One line under the name in the menu: what the option is the default for, its application window. */
+  description: string;
   isDefault: boolean;
 }
 
 /** The dropdown's options: one per semester, plus a "current defaults" entry while the two families default to different semesters. */
 export function semesterPickerOptions(choice: SemesterChoice): SemesterOption[] {
   const d = choice.defaults;
-  const list = semesters().map((s) => ({ key: s.key, label: s.label, isDefault: !d.mixed && s.key === d.submissions.key }));
+  const dayText = (day: string) => {
+    const p = parseNyDay(day);
+    return p ? fmtDay(p) : day;
+  };
+  const list: SemesterOption[] = semesters().map((s) => {
+    const role = !d.mixed && s.key === d.submissions.key ? "default for every Veteran figure" : d.mixed && s.key === d.submissions.key ? "default for IAU App Submitted" : d.mixed && s.key === d.outcomes.key ? `default for Accepted and Enrolled / Won${d.through ? ` through ${dayText(d.through)}` : ""}` : null;
+    const window = s.submissionsClosed ? `applications closed ${dayText(s.submissionsClosed)}` : s.submissionsFrom ? `applications since ${dayText(s.submissionsFrom)}` : null;
+    return { key: s.key, label: s.label, short: s.short, description: [role, window].filter(Boolean).join(" · ") || "selectable for every Veteran figure", isDefault: !d.mixed && s.key === d.submissions.key };
+  });
   if (!d.mixed) return list;
-  const through = d.through ? parseNyDay(d.through) : undefined;
-  return [{ key: "", label: `Current: ${d.submissions.short} submissions · ${d.outcomes.short} accepted / won${through ? ` through ${fmtDay(through)}` : ""}`, isDefault: true }, ...list];
+  return [{ key: "", label: "Current defaults", short: "Current", description: `${d.submissions.short} for submissions · ${d.outcomes.short} for accepted / won${d.through ? ` through ${dayText(d.through)}` : ""}`, isDefault: true }, ...list];
 }
 
 /** One line saying what the defaults are right now, for hints and notes. */

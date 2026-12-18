@@ -17,7 +17,7 @@
 import { buckets, fill, type TimeSeries } from "@/lib/charts";
 import type { DateRange } from "@/lib/dates";
 import { goalFor, type Goal } from "@/lib/goals";
-import { trackedMilestones, type Semester } from "@/lib/mapping-config";
+import { trackedMilestones, type Semester, claimedWonStages, wonStageAliases } from "@/lib/mapping-config";
 import { coverage } from "@/lib/metrics";
 import { userNames } from "@/lib/milestones";
 import { activeReps } from "@/lib/reps";
@@ -80,8 +80,25 @@ export function semesterWonStage(semester: Semester): { stageId: string; stageNa
  * cards narrow it to the opportunity owner at the won event.
  */
 export function wonListFor(range: DateRange, program: "army" | "veteran", semester: Semester | null): WonOpp[] {
-  const stage = semester ? semesterWonStage(semester) : null;
-  return wonOpps("period", range).filter((o) => o.programKind === program && (!semester || (stage !== null && o.stageId === stage.stageId)));
+  const ids = semester ? new Set(semesterWonStageIds(semester)) : null;
+  return wonOpps("period", range).filter((o) => o.programKind === program && (!ids || ids.has(o.stageId)));
+}
+
+/**
+ * Every stage id a semester's won may have been recorded in (decision #118): its Enrolled Won stage, then its
+ * "Claimed NGT Won <semester>" stages — contacts NGT has already paid for are Enrolled / Won for that semester too.
+ * A contact that became won in Enrolled Won and was then moved to Claimed counts once, at its first won.
+ */
+export function semesterWonStageIds(semester: Semester): string[] {
+  const stage = semesterWonStage(semester);
+  return stage ? wonStageAliases(stage.stageId, semester.key) : [];
+}
+
+/** The names of a semester's won stages, Enrolled Won first, then its Claimed NGT Won stages. */
+export function semesterWonStageNames(semester: Semester): string[] {
+  const stage = semesterWonStage(semester);
+  if (!stage) return [semester.wonKey];
+  return [stage.stageName, ...claimedWonStages().filter((c) => c.semesterKey === semester.key || c.groupKey === semester.key).map((c) => c.stageName)];
 }
 
 function prevRangeOf(range: DateRange): DateRange {
@@ -98,7 +115,7 @@ export function computeWonCard(range: DateRange, program: "army" | "veteran", se
   const partialHistory = !cov.firstCoreSyncAt || start < cov.firstCoreSyncAt;
   const prevPartial = !cov.firstCoreSyncAt || range.prevStart.toISOString() < cov.firstCoreSyncAt;
   const stage = semester ? semesterWonStage(semester) : null;
-  const stageNames = semester ? [stage?.stageName ?? semester.wonKey] : [...new Set(list.map((o) => o.stageName))].sort();
+  const stageNames = semester ? semesterWonStageNames(semester) : [...new Set(list.map((o) => o.stageName))].sort();
   const programLabel = program === "army" ? "Army CA" : "Veteran G.I. Bill";
   const key = program === "army" ? WON_ARMY_GOAL_KEY : (semester?.wonKey ?? "wonVeteran");
   const title = program === "army" ? "Enrolled / Won · Army" : `Enrolled / Won · ${semester?.short ?? "Veteran"}`;
@@ -124,10 +141,10 @@ export function computeWonCard(range: DateRange, program: "army" | "veteran", se
     total: list.length,
   };
   const goal = goalFor(key, range);
-  const drillQuery = semester && stage ? `kind=won&which=stage&arg=${encodeURIComponent(stage.stageId)}&mode=period` : `kind=won&which=program&arg=${program}&mode=period`;
+  const drillQuery = semester && stage ? `kind=won&which=stage&arg=${encodeURIComponent(semesterWonStageIds(semester).join(","))}&mode=period` : `kind=won&which=program&arg=${program}&mode=period`;
   const notes = [
     semester
-      ? `Won — opportunity status = won (the first won transition, once per opportunity id) inside the period, in the ${programLabel} pipeline, counted when the opportunity was won in the "${stageNames[0]}" stage; wons in another Veteran stage are on the Won Opportunities section, not here. Switch the semester with the dropdown on the ${semester.short} Application Submissions card.`
+      ? `Won — opportunity status = won (the first won transition, once per opportunity id) inside the period, in the ${programLabel} pipeline, counted when the opportunity was won in the "${stageNames[0]}" stage${stageNames.length > 1 ? ` or in ${stageNames.slice(1).map((s) => `"${s}"`).join(" / ")} (contacts NGT has already paid for; a contact won in Enrolled Won and then moved to Claimed counts once)` : ""}; wons in another Veteran stage are on the Won Opportunities section, not here. Switch the semester with the dropdown on the ${semester.short} Application Submissions card.`
       : `Won — opportunity status = won (the first won transition, once per opportunity id) inside the period, in the ${programLabel} pipeline, whatever stage it was won in${stageNames.length > 0 ? ` (${stageNames.map((s) => `"${s}"`).join(", ")})` : ""}.`,
     "Same list as the Won Opportunities section in Became Won During Period mode and as each rep's own Enrolled / Won card, which is this list narrowed to the opportunity owner at the won event; the per-owner lines in Details add up to the count.",
     "Opportunity Value — the value on the opportunity at the won event; not revenue, cash, or commission.",

@@ -343,6 +343,24 @@ describe("per semester: admin table = rep page = ledger (decision #117)", () => 
   }
 });
 
+describe("Claimed NGT Won stages: wons there are Enrolled / Won for the semester, counted once (decision #118)", () => {
+  test("every status-won opportunity in a Claimed stage with a semester sits in that semester's list exactly once; open ones are never counted", () => {
+    const r = reports.this_month;
+    assert.ok(r?.claimed, "the report has no claimed block");
+    const c = r.claimed;
+    const lines = ["\n  Claimed NGT Won stages (all history)"];
+    for (const st of c.stages) lines.push(`  ${pad(st.stageName, 40)}for ${pad(st.semesterKey ?? st.groupKey ?? "—", 10)}in stage ${st.inStage} (won ${st.statusWon}, open ${st.open}) · first won here ${st.wonHere} · won in Enrolled Won then moved here ${st.wonThenMovedHere}${st.inSemesterList === null ? "" : ` · in the semester list ${st.inSemesterList}`}`);
+    for (const sm of c.semesters) lines.push(`  ${pad(sm.label, 40)}all-time won ${sm.allTime} = Enrolled Won ${sm.inEnrolledWon} + Claimed ${sm.inClaimed}`);
+    if (c.openInClaimed.length) lines.push(`  open in a Claimed stage (not counted): ${c.openInClaimed.map((o) => `${o.name ?? o.opportunityId} (${o.stageName})`).join("; ")}`);
+    console.log(lines.join("\n"));
+    assert.ok(c.stages.length >= 1, "no Claimed NGT Won stage was found in the pipelines dump");
+    assert.deepEqual(c.duplicates, [], `opportunities in two semesters' lists: ${c.duplicates.join("; ")}`);
+    for (const st of c.stages.filter((x) => x.semesterKey)) assert.equal(st.inSemesterList, st.statusWon, `${st.stageName}: ${st.statusWon} status-won in the stage, ${st.inSemesterList} in the semester list`);
+    for (const sm of c.semesters) assert.equal(sm.allTime, sm.inEnrolledWon + sm.inClaimed, `${sm.label}: all-time list does not split into Enrolled Won + Claimed`);
+    assert.deepEqual(c.diffs, [], c.diffs.join("; "));
+  });
+});
+
 describe("rendered admin page = rendered /me (HTML hooks)", () => {
   for (const key of PAGE_RANGES) {
     test(key, async () => {

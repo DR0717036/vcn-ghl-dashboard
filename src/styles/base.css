@@ -4331,61 +4331,113 @@ html.anim .anim-root:not(.chart-in) .heat-cell {
   margin-left: auto;
 }
 
-/* ---- Semester dropdown: dark glass select in the title row of the first Veteran card (owner request 2026-10-20) ---- */
-.semester-picker {
+/* ---- Semester control: compact fixed-width button in the title row of the first Veteran card (owner request 2026-10-20; compact 2026-12-17, #118).
+   Shows only the short label; the full explanation is the tooltip and the menu's description lines, never inline. ---- */
+.sem-pick {
+  position: relative;
+  display: inline-block;
+  flex: 0 0 auto;
+}
+.sem-pick-btn {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  cursor: default;
-}
-.semester-picker-label {
-  font-size: 11px;
-  font-weight: 800;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: rgba(255, 255, 255, 0.62);
-  white-space: nowrap;
-}
-.semester-picker select {
-  appearance: none;
-  -webkit-appearance: none;
+  justify-content: space-between;
+  gap: 6px;
+  width: 96px;
+  height: 26px;
+  padding: 0 8px 0 10px;
   font: inherit;
   font-size: 12px;
   font-weight: 700;
   line-height: 24px;
-  height: 26px;
-  color: #ffffff;
-  background: rgba(255, 255, 255, 0.08) url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'><path d='M1 1l5 5 5-5' fill='none' stroke='%23ffffff' stroke-opacity='0.75' stroke-width='2'/></svg>") no-repeat right 10px center;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.22);
-  border-radius: 8px;
-  padding: 0 28px 0 10px;
+  border-radius: 999px;
   cursor: pointer;
-  min-width: 150px;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  white-space: nowrap;
 }
-.semester-picker select:hover {
+.sem-pick-btn:hover {
   border-color: rgba(255, 255, 255, 0.4);
-  background-color: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.12);
 }
-.semester-picker select option {
-  color: #0b1626;
-  background: #ffffff;
-}
-.semester-picker select:focus-visible {
+.sem-pick-btn:focus-visible {
   outline: 2px solid var(--accent-yellow);
   outline-offset: 2px;
 }
+.sem-pick-short {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+}
+.sem-pick-chev {
+  flex: 0 0 auto;
+  font-size: 10px;
+  opacity: 0.75;
+}
+.sem-pick-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 40;
+  min-width: 300px;
+  max-width: min(360px, 92vw);
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  background: #0f1b2d;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 12px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+}
+.sem-pick-item {
+  display: grid;
+  grid-template-columns: 64px 1fr;
+  column-gap: 10px;
+  row-gap: 2px;
+  width: 100%;
+  padding: 8px 10px;
+  font: inherit;
+  text-align: left;
+  color: #fff;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.sem-pick-item:hover,
+.sem-pick-item:focus-visible {
+  background: rgba(255, 255, 255, 0.08);
+  outline: none;
+}
+.sem-pick-item.is-active {
+  background: rgba(255, 214, 10, 0.12);
+}
+.sem-pick-item-short {
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.sem-pick-item-name {
+  font-size: 13px;
+  font-weight: 700;
+}
+.sem-pick-item-desc {
+  grid-column: 2;
+  font-size: 11px;
+  line-height: 1.35;
+  color: rgba(255, 255, 255, 0.62);
+}
 @media (max-width: 640px) {
   .kpi-head-right {
-    width: 100%;
-    margin-left: 0;
+    width: auto;
+    margin-left: auto;
   }
-  .semester-picker {
-    width: 100%;
-  }
-  .semester-picker select {
-    flex: 1 1 auto;
-    min-width: 0;
+  .sem-pick-menu {
+    right: auto;
+    left: 0;
   }
 }
 

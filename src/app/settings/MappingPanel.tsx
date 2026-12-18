@@ -10,7 +10,7 @@ import { gmailConfigured } from "@/lib/mailer";
 import { CORE_SYNC_KIND } from "@/lib/sync/core";
 import { explainSyncSummary, fmtBytes, runningTooLong } from "@/lib/syncStatus";
 import { funnelOnlyForStage, mappedTags, mappingConfig, milestoneForStage, semesterDefaults, semesterDefaultsText, semesters, trackedMilestones } from "@/lib/mapping-config";
-import { semesterConflicts } from "@/lib/semesters";
+import { claimedStageSummary, semesterConflicts } from "@/lib/semesters";
 import {
   KEY_PREFIX,
   MAPPING_SYNC_KIND,
@@ -185,6 +185,7 @@ export default async function MappingPanel() {
   const semList = semesters();
   const semDefaults = semesterDefaults(reportNow);
   const semConflicts = semesterConflicts();
+  const claimedStages = claimedStageSummary();
   const semLabel = (key: string | null) => semList.find((s) => s.key === key)?.label ?? key ?? "—";
   const milestoneByKey = (key: string) => trackedMilestones().find((m) => m.key === key);
 
@@ -1031,6 +1032,110 @@ export default async function MappingPanel() {
                   </tr>
                 );
               })}
+            </tbody>
+          </table>
+        </div>
+        <h3>Claimed NGT Won stages</h3>
+        <p className="note">
+          Stages named &quot;Claimed NGT Won &lt;semester&gt;&quot; hold Enrolled / Won contacts NGT has already paid for. A won recorded in one counts as Enrolled / Won for the semester the name says, on every card, list, bounty and report; a contact that became won in Enrolled Won and was then moved here counts once, at its first won. Matched by the name pattern, so a stage GHL adds later shows up after the next mapping refresh. Won still means opportunity status = won: an open opportunity in a Claimed stage is listed, never counted.
+        </p>
+        <div className="scroll" data-claimed-stages={claimedStages.length}>
+          <table>
+            <thead>
+              <tr>
+                <th>Stage</th>
+                <th>Counts for</th>
+                <th>In stage now</th>
+                <th>First won in this stage</th>
+                <th>Won in Enrolled Won, then moved here</th>
+                <th>Open here (not counted)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {claimedStages.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="note">
+                    No Claimed NGT Won stage in the program pipelines.
+                  </td>
+                </tr>
+              ) : (
+                claimedStages.map((c) => {
+                  const pipelineId = mappingConfig.pipelines.find((p) => p.name === c.pipelineName)?.id ?? mappingConfig.programs.veteran.pipelineId;
+                  const live = liveStage(pipelineId, c.stageId);
+                  return (
+                    <tr key={c.stageId} data-claimed-stage={c.stageId} data-claimed-for={c.semesterKey ?? c.groupKey ?? ""} data-claimed-won-here={c.wonHere.length}>
+                      <td>
+                        <b>{c.stageName}</b>
+                        {live ? live.name === c.stageName ? <span className="pill pill-ok">matches</span> : <span className="pill pill-warn">name differs</span> : <span className="pill pill-info">live data unavailable</span>}
+                        <div className="mono">{c.stageId}</div>
+                      </td>
+                      <td>
+                        {c.semesterKey ? (
+                          <>
+                            <b>{semLabel(c.semesterKey)}</b>
+                            <div className="note">Enrolled / Won · {c.semesterKey}</div>
+                          </>
+                        ) : c.groupKey ? (
+                          <>
+                            <b>{c.groupKey}</b>
+                            <div className="note">historical group (Won section, close rate); no semester card</div>
+                          </>
+                        ) : (
+                          <span className="pill pill-warn">unmatched: &quot;{c.token}&quot; names no semester</span>
+                        )}
+                      </td>
+                      <td>
+                        {num(c.inStage)}
+                        <div className="note">
+                          {num(c.statusWon)} won · {num(c.open)} open · {num(c.lost)} lost
+                        </div>
+                      </td>
+                      <td>
+                        {num(c.wonHere.length)}
+                        {c.wonHere.length > 0 ? (
+                          <div className="note">
+                            {c.wonHere.map((w) => (
+                              <div key={w.opportunityId}>
+                                {w.ghlUrl ? (
+                                  <a href={w.ghlUrl} target="_blank" rel="noreferrer">
+                                    {w.name ?? w.opportunityId}
+                                  </a>
+                                ) : (
+                                  (w.name ?? w.opportunityId)
+                                )}{" "}
+                                · won {when(w.wonAt)}
+                              </div>
+                            ))}
+                          </div>
+                        ) : null}
+                      </td>
+                      <td>
+                        {num(c.wonThenMovedHere)}
+                        <div className="note">counted once, at the first won</div>
+                      </td>
+                      <td>
+                        {num(c.openList.length)}
+                        {c.openList.length > 0 ? (
+                          <div className="note">
+                            {c.openList.map((o) => (
+                              <div key={o.opportunityId}>
+                                {o.ghlUrl ? (
+                                  <a href={o.ghlUrl} target="_blank" rel="noreferrer">
+                                    {o.name ?? o.opportunityId}
+                                  </a>
+                                ) : (
+                                  (o.name ?? o.opportunityId)
+                                )}
+                                {o.stageChangedAt ? ` · in stage since ${when(o.stageChangedAt)}` : ""}
+                              </div>
+                            ))}
+                          </div>
+                        ) : null}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
         </div>

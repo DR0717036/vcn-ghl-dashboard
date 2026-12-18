@@ -143,3 +143,26 @@ export function bountyWindow(from: string | null, to: string | null, now: Date, 
   const notStarted = now.toISOString() < start;
   return { start, end, final, open: !final && !notStarted, notStarted };
 }
+
+/* ---- "Claimed NGT Won <semester>" stages (decision #118) -------------------------------------------------- */
+
+/**
+ * The semester text of a "Claimed NGT Won <semester>" stage name, or null for any other stage: "Claimed NGT Won
+ * (Spring Session 1)" → "Spring Session 1", "Claimed NGT Won FS2" → "FS2". Case-insensitive; brackets, dashes and
+ * extra spaces around the semester are dropped. Generic on purpose, so a stage GHL adds later is picked up.
+ */
+export function claimedWonToken(stageName: string): string | null {
+  const m = /^\s*claimed\s+ngt\s+won\b\s*[:\-–·]?\s*\(?\s*([^()]*?)\s*\)?\s*$/i.exec(stageName);
+  if (!m) return null;
+  const token = m[1].replace(/\s+/g, " ").trim();
+  return token.length > 0 ? token : null;
+}
+
+const norm = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+
+/** The key of the candidate one of whose aliases equals the token (case and spacing ignored), or null. First match wins. */
+export function matchClaimedToken(token: string, candidates: { key: string; aliases: string[] }[]): string | null {
+  const t = norm(token);
+  for (const c of candidates) if (c.aliases.some((a) => norm(a) === t)) return c.key;
+  return null;
+}

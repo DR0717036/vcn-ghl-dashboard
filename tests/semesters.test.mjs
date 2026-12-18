@@ -150,3 +150,54 @@ describe("semester bounty race windows (New York days, inclusive end)", () => {
     assert.equal(early.open, false);
   });
 });
+
+describe('"Claimed NGT Won <semester>" stages count as Enrolled / Won for the semester they name (decision #118)', () => {
+  const candidates = [
+    { key: "FS2", aliases: ["FS2", "Fall Session 2", "FS2 '26", "FS2"] },
+    { key: "SS1-2027", aliases: ["SS1-2027", "Spring Session 1", "SS1 '27", "SS1"] },
+    { key: "SS2-2027", aliases: ["SS2-2027", "Spring Session 2", "SS2 '27", "SS2"] },
+  ];
+  test("the semester text is read from the stage name, brackets and spacing aside", () => {
+    assert.equal(rules.claimedWonToken("Claimed NGT Won (Spring Session 1)"), "Spring Session 1");
+    assert.equal(rules.claimedWonToken("Claimed NGT Won FS2"), "FS2");
+    assert.equal(rules.claimedWonToken("  claimed ngt won   fs1 "), "fs1");
+    assert.equal(rules.claimedWonToken("Claimed NGT Won - Spring  Session 2"), "Spring Session 2");
+  });
+  test("other stages are not Claimed stages, and a Claimed stage with no semester text gives null", () => {
+    assert.equal(rules.claimedWonToken("Enrolled Won (Spring Session 1)"), null);
+    assert.equal(rules.claimedWonToken("NGT Already Connected"), null);
+    assert.equal(rules.claimedWonToken("Claimed NGT Won"), null);
+    assert.equal(rules.claimedWonToken("Unclaimed NGT Won FS2"), null);
+  });
+  test("the text maps to the semester by label, key or short name, case ignored; unknown text maps to nothing", () => {
+    assert.equal(rules.matchClaimedToken("Spring Session 1", candidates), "SS1-2027");
+    assert.equal(rules.matchClaimedToken("spring session 2", candidates), "SS2-2027");
+    assert.equal(rules.matchClaimedToken("FS2", candidates), "FS2");
+    assert.equal(rules.matchClaimedToken("fall session 2", candidates), "FS2");
+    assert.equal(rules.matchClaimedToken("FS1", candidates), null);
+    assert.equal(rules.matchClaimedToken("Spring Session 3", candidates), null);
+  });
+  test("a won is counted once per opportunity at its first won, whichever stage it sits in later", () => {
+    // The dashboard's won list keeps the FIRST won transition per opportunity id (MIN(event_time) in SQL, then a
+    // seen-set), so a contact won in Enrolled Won and moved to Claimed afterwards stays one won, recorded under
+    // Enrolled Won; a contact first marked won while already in Claimed is one won under the Claimed stage. Modelled
+    // here on the same rule, against the server in tests/reconcile.test.mjs ("Claimed NGT Won stages").
+    const firstWon = (events) => {
+      const out = new Map();
+      for (const e of [...events].sort((a, b) => a.at.localeCompare(b.at))) if (!out.has(e.opportunityId)) out.set(e.opportunityId, e);
+      return out;
+    };
+    const ENROLLED = "enrolled-fs2";
+    const CLAIMED = "claimed-fs2";
+    const semesterStages = new Set([ENROLLED, CLAIMED]);
+    const won = firstWon([
+      { opportunityId: "A", stageId: ENROLLED, at: "2026-10-07T12:00:00Z" },
+      { opportunityId: "A", stageId: CLAIMED, at: "2026-11-03T12:00:00Z" }, // moved to Claimed later: not a second won
+      { opportunityId: "B", stageId: CLAIMED, at: "2026-10-30T12:00:00Z" }, // first won while already in Claimed
+    ]);
+    const counted = [...won.values()].filter((e) => semesterStages.has(e.stageId));
+    assert.equal(counted.length, 2);
+    assert.equal(won.get("A").stageId, ENROLLED);
+    assert.equal(won.get("B").stageId, CLAIMED);
+  });
+});
